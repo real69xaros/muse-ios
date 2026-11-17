@@ -1,15 +1,45 @@
 import SwiftUI
 import UIKit
 
+/// App colours. The two accent colours come from the chosen theme (same presets as the desktop
+/// and Android apps, synced through the account); "tint" mixes the accent into the backgrounds.
 enum Theme {
-    static let bg = Color(hex: "#121016")
-    static let card = Color(hex: "#1D1A24")
-    static let card2 = Color(hex: "#2A2633")
+    static var pref = ThemePref()
+
+    static let presets: [(id: String, name: String, a1: String, a2: String)] = [
+        ("muse", "Muse", "#965CD6", "#F07062"),
+        ("ocean", "Ωκεανός", "#2F80ED", "#56CCF2"),
+        ("emerald", "Σμαράγδι", "#11998E", "#38EF7D"),
+        ("sunset", "Ηλιοβασίλεμα", "#FF512F", "#F09819"),
+        ("rose", "Τριαντάφυλλο", "#EC008C", "#FC6767"),
+        ("aurora", "Σέλας", "#7F00FF", "#00C9A7"),
+        ("gold", "Χρυσό", "#F7971E", "#FFD200"),
+        ("crimson", "Βυσσινί", "#CB2D3E", "#EF473A"),
+        ("midnight", "Μεσάνυχτα", "#4776E6", "#8E54E9"),
+        ("mint", "Μέντα", "#00B09B", "#96C93D"),
+        ("candy", "Καραμέλα", "#FF6CAB", "#7366FF"),
+        ("mono", "Μονόχρωμο", "#9E9E9E", "#F5F5F5"),
+    ]
+
+    static var accent: Color { Color(hex: pref.a1) }
+    static var accent2: Color { Color(hex: pref.a2) }
+    static var bg: Color { pref.tint ? mix("#121016", pref.a1, 0.10) : Color(hex: "#121016") }
+    static var card: Color { pref.tint ? mix("#1D1A24", pref.a1, 0.10) : Color(hex: "#1D1A24") }
+    static var card2: Color { pref.tint ? mix("#2A2633", pref.a1, 0.12) : Color(hex: "#2A2633") }
     static let text = Color.white
     static let muted = Color(white: 0.66)
-    static let accent = Color(hex: "#965CD6")
-    static let accent2 = Color(hex: "#F07062")
-    static let gradient = LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static var gradient: LinearGradient { LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing) }
+
+    private static func mix(_ a: String, _ b: String, _ t: Double) -> Color {
+        let x = rgb(a), y = rgb(b)
+        return Color(red: x.0 + (y.0 - x.0) * t, green: x.1 + (y.1 - x.1) * t, blue: x.2 + (y.2 - x.2) * t)
+    }
+    static func rgb(_ hex: String) -> (Double, Double, Double) {
+        var s = hex.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("#") { s.removeFirst() }
+        let v = UInt64(s, radix: 16) ?? 0x965CD6
+        return (Double((v >> 16) & 0xFF) / 255, Double((v >> 8) & 0xFF) / 255, Double(v & 0xFF) / 255)
+    }
 }
 
 extension Color {

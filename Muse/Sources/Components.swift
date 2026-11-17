@@ -7,6 +7,7 @@ enum Route: Hashable {
     case liked
     case genre(String, String)
     case settings
+    case downloads
 }
 
 enum Tab: Hashable { case home, search, library }
@@ -40,6 +41,7 @@ struct RouteView: View {
         case .liked: LikedView()
         case .genre(let k, let name): GenreView(key: k, name: name)
         case .settings: SettingsView()
+        case .downloads: DownloadsView()
         }
     }
 }
@@ -49,6 +51,7 @@ struct RouteView: View {
 struct TrackRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
+    @ObservedObject private var dl = Downloads.shared
     let track: Track
     var number: Int? = nil
     var showCover = true
@@ -76,7 +79,12 @@ struct TrackRow: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title).font(.body.weight(.medium)).foregroundColor(isCurrent ? Theme.accent2 : .white).lineLimit(1)
-                Text(track.artist).font(.subheadline).foregroundColor(Theme.muted).lineLimit(1)
+                HStack(spacing: 4) {
+                    if Downloads.shared.has(track.id) {
+                        Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundColor(Theme.accent2)
+                    }
+                    Text(track.artist).font(.subheadline).foregroundColor(Theme.muted).lineLimit(1)
+                }
             }
             Spacer(minLength: 4)
             if store.isLiked(track.id) {
@@ -110,6 +118,11 @@ struct TrackActions: View {
             store.isLiked(track.id)
                 ? Label(tr("Αφαίρεση από τα Αγαπημένα"), systemImage: "heart.slash")
                 : Label(tr("Προσθήκη στα Αγαπημένα"), systemImage: "heart")
+        }
+        Button { Downloads.shared.toggle("tr:" + track.id, store) } label: {
+            Downloads.shared.isSet("tr:" + track.id)
+                ? Label(tr("Αφαίρεση λήψης"), systemImage: "xmark.circle")
+                : Label(tr("Λήψη"), systemImage: "arrow.down.circle")
         }
         if let onRemove, playlistId.map({ store.isOwn($0) }) ?? false {
             Button(role: .destructive, action: onRemove) { Label(tr("Αφαίρεση από αυτό το playlist"), systemImage: "minus.circle") }

@@ -64,6 +64,22 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
 
+                if let u = store.update {
+                    NavigationLink(value: Route.settings) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.down.app.fill").font(.title3)
+                            Text(tr("Νέα έκδοση \(u.version) διαθέσιμη")).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.gradient))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
+                    }
+                    .buttonStyle(.plain)
+                }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(quick) { q in QuickCard(item: q) }
                 }
@@ -277,6 +293,7 @@ struct SearchView: View {
 
 struct LibraryView: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var downloads = Downloads.shared
     @EnvironmentObject var router: Router
     @State private var filter = 0
     @State private var az = false
@@ -295,6 +312,14 @@ struct LibraryView: View {
         var out: [Entry] = []
         if filter == 0 || filter == 1 {
             out.append(Entry(id: "liked", name: tr("Αγαπημένα τραγούδια"), sub: tr("Playlist · \(store.liked.count) τραγούδια"), route: .liked, art: AnyView(LikedArt(size: 58))))
+            let dl = Downloads.shared
+            if dl.count > 0 || dl.busy || store.offline {
+                let sub = dl.progressText ?? tr("\(dl.count) τραγούδια · \(fmtBytes(dl.bytes))")
+                out.append(Entry(id: "downloads", name: tr("Λήψεις"), sub: sub, route: .downloads, art: AnyView(
+                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 26)).foregroundColor(.white).frame(width: 58, height: 58)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.gradient))
+                )))
+            }
             for p in store.playlists + store.saved {
                 let sub = p.muse ? "Playlist · Muse" : (store.isOwn(p.id) ? tr("Playlist · \(p.trackIds.count) τραγούδια") : "Playlist · \(p.ownerName)")
                 out.append(Entry(id: "p" + p.id, name: playlistTitle(p), sub: sub, route: .playlist(p.id), art: AnyView(PlaylistArt(p: p, size: 58))))

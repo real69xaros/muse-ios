@@ -32,6 +32,7 @@ struct AlbumView: View {
                         onShuffle: { player.cycleShuffle() },
                         onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                         extra: AnyView(HStack(spacing: 18) {
+                            DownloadButton(key: "al:" + al.key)
                             NavigationLink(value: Route.artist(al.artistKey)) {
                                 Cover(path: store.library.artists[al.artistKey]?.cover, seed: al.artistKey, size: 30, circle: true)
                             }
@@ -228,6 +229,7 @@ struct PlaylistView: View {
                     onShuffle: { player.cycleShuffle() },
                     onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                     extra: AnyView(HStack(spacing: 20) {
+                        DownloadButton(key: "pl:" + p.id)
                         if !own {
                             Button { store.toggleSave(p) } label: {
                                 Image(systemName: store.isSaved(p.id) ? "checkmark.circle.fill" : "plus.circle")
@@ -311,7 +313,8 @@ struct LikedView: View {
                 PlayRow(
                     shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
                     onShuffle: { player.cycleShuffle() },
-                    onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) }
+                    onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
+                    extra: AnyView(DownloadButton(key: "liked"))
                 )
                 if tracks.isEmpty {
                     Text(tr("Τα τραγούδια που σου αρέσουν μπαίνουν εδώ. Πάτα την καρδιά σε ένα τραγούδι.")).font(.subheadline).foregroundColor(Theme.muted).padding(30)

@@ -53,6 +53,11 @@ struct MuseApp: App {
     private func open(_ url: URL) {
         let parts = url.pathComponents.filter { $0 != "/" }
         var id: String?
+        if url.scheme == "muse", url.host == "nowplaying" {
+            // tapped a widget
+            if player.index != nil { player.showNowPlaying = true }
+            return
+        }
         if url.scheme == "muse", url.host == "playlist" { id = parts.first }
         if url.host?.hasSuffix("usemuse.space") == true, parts.count >= 2, parts[0] == "p" { id = parts[1] }
         if let id {
@@ -76,7 +81,7 @@ struct RootView: View {
             case .signedOut:
                 AuthView()
             case .signedIn:
-                MainView()
+                MainView().id(store.theme)
             }
         }
         .overlay(alignment: .top) {

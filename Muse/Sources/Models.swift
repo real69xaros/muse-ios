@@ -160,8 +160,32 @@ struct Playlist: Codable, Hashable, Identifiable {
     }
 }
 
+/// Colour theme, the same shape as on desktop / Android ({"preset","a1","a2","tint"}).
+struct ThemePref: Codable, Hashable {
+    var preset: String
+    var a1: String
+    var a2: String
+    var tint: Bool
+
+    init(preset: String = "muse", a1: String = "#965CD6", a2: String = "#F07062", tint: Bool = false) {
+        self.preset = preset
+        self.a1 = a1
+        self.a2 = a2
+        self.tint = tint
+    }
+    enum CodingKeys: String, CodingKey { case preset, a1, a2, tint }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        preset = c.v(.preset, "muse")
+        a1 = c.v(.a1, "#965CD6")
+        a2 = c.v(.a2, "#F07062")
+        tint = c.v(.tint, false)
+    }
+}
+
 struct Prefs: Codable, Hashable {
     var lang: String?
+    var theme: ThemePref?
 }
 
 struct UserState: Codable {

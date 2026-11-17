@@ -27,6 +27,9 @@ final class Store: ObservableObject {
     @Published var recentTracks: [String] = []
     @Published var plays: [String: Int] = [:]
     @Published var lang: String = L10n.lang
+    @Published var theme = ThemePref()
+    /// A newer iPhone version published on the server (data/updates/ios.json).
+    @Published var update: IOSRelease?
 
     let api = API.shared
     private var etag = ""
@@ -42,6 +45,10 @@ final class Store: ObservableObject {
         recentAlbums = defaults.stringArray(forKey: "recentAlbums") ?? []
         recentTracks = defaults.stringArray(forKey: "recentTracks") ?? []
         plays = (defaults.dictionary(forKey: "plays") as? [String: Int]) ?? [:]
+        if let d = defaults.data(forKey: "theme"), let t = try? JSONDecoder().decode(ThemePref.self, from: d) {
+            theme = t
+        }
+        Theme.pref = theme
     }
 
     /* ---------------- session ---------------- */
@@ -54,12 +61,15 @@ final class Store: ObservableObject {
         // Start from the cached library so the app opens instantly (also offline).
         if let cached = loadCache() {
             user = cached.user
+            Downloads.shared.signedIn(cached.user.id)
             apply(cached.state)
             library = Library(cached.tracks)
             phase = .signedIn
         }
         do {
-            user = try await api.me()
+            let me = try await api.me()
+            user = me
+            Downloads.shared.signedIn(me.id)
             phase = .signedIn
             await loadLibrary()
         } catch {
@@ -78,6 +88,7 @@ final class Store: ObservableObject {
     func signedIn(_ auth: Auth) async {
         if let t = auth.token { api.token = t }
         user = auth.user
+        Downloads.shared.signedIn(auth.user.id)
         phase = .signedIn
         await loadLibrary()
     }
@@ -119,8 +130,10 @@ final class Store: ObservableObject {
             offline = false
             saveCache(tracks: tracks, state: st)
             Task { if let c = try? await api.charts() { charts = c } }
+            Downloads.shared.sync(self, prune: true)
             startSync()
             await flushListens()
+            await checkUpdate()
         } catch {
             if error.isUnauthorized {
                 signOutLocal()
@@ -141,6 +154,10 @@ final class Store: ObservableObject {
         avatarUrl = st.avatarUrl
         if defaults.string(forKey: "lang") == nil, let l = st.prefs?.lang, L10n.languages.contains(where: { $0.code == l }), l != L10n.lang {
             setLanguage(l, save: false)
+        }
+        // the colour theme follows the account (changed on another device → changes here)
+        if let t = st.prefs?.theme, t != theme {
+            setTheme(t, push: false)
         }
     }
 
@@ -181,6 +198,7 @@ final class Store: ObservableObject {
                 return
             }
             apply(st)
+            Downloads.shared.sync(self, prune: true)
             if let c = try? await api.charts() { charts = c }
         } catch {
             if error.isUnauthorized {
@@ -410,8 +428,42 @@ final class Store: ObservableObject {
 
     /* ---------------- settings ---------------- */
 
+    func setTheme(_ t: ThemePref, push: Bool = true) {
+        theme = t
+        Theme.pref = t
+        defaults.set(try? JSONEncoder().encode(t), forKey: "theme")
+        if push { pushPrefs() }
+    }
+
+    private var prefsTask: Task<Void, Never>?
+    /// Language + theme to the account (debounced), so the other devices follow.
+    func pushPrefs() {
+        lastLocal = Date()
+        prefsTask?.cancel()
+        let t = theme
+        prefsTask = Task {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if Task.isCancelled { return }
+            let body: [String: Any] = ["lang": L10n.lang, "theme": ["preset": t.preset, "a1": t.a1, "a2": t.a2, "tint": t.tint]]
+            _ = try? await api.call("PUT", "/me/prefs", json: body)
+        }
+    }
+
+    /* ---------------- updates ---------------- */
+
+    var appVersion: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
+
+    func checkUpdate() async {
+        guard let r: IOSRelease = try? await api.get("/app/download/ios.json") else { return }
+        update = isNewer(r.version, appVersion) ? r : nil
+    }
+
     func setLanguage(_ code: String, save: Bool = true) {
-        if save { defaults.set(code, forKey: "lang") }
+        if save {
+            defaults.set(code, forKey: "lang")
+            L10n.lang = code
+            pushPrefs()
+        }
         L10n.lang = code
         lang = code
         // the library's "Unknown artist" names are translated when it is built
@@ -479,4 +531,23 @@ final class OAuthFlow: NSObject, ASWebAuthenticationPresentationContextProviding
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.first { $0.isKeyWindow } ?? ASPresentationAnchor()
     }
+}
+
+/// data/updates/ios.json, written by publish-ios.ps1.
+struct IOSRelease: Decodable, Equatable {
+    var version: String
+    var url: String
+    var notes: String?
+    var altstore: String?
+}
+
+func isNewer(_ a: String, _ b: String) -> Bool {
+    let x = a.split(separator: ".").map { Int($0) ?? 0 }
+    let y = b.split(separator: ".").map { Int($0) ?? 0 }
+    for i in 0..<max(x.count, y.count) {
+        let p = i < x.count ? x[i] : 0
+        let q = i < y.count ? y[i] : 0
+        if p != q { return p > q }
+    }
+    return false
 }

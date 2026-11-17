@@ -75,6 +75,7 @@ final class Player: ObservableObject {
 
     func attach(_ store: Store) {
         self.store = store
+        WidgetBridge.player = self
         restore()
     }
 
@@ -82,7 +83,9 @@ final class Player: ObservableObject {
 
     private func setupSession() {
         let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        // plain .playback (no long-form routing policy): the volume slider in Control Center and
+        // on the lock screen then controls the output like in other music apps
+        try? s.setCategory(.playback, mode: .default)
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: s, queue: .main) { [weak self] n in
             guard let info = n.userInfo, let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let resume = (info[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
@@ -128,6 +131,7 @@ final class Player: ObservableObject {
         guard let t = current else {
             center.nowPlayingInfo = nil
             center.playbackState = .stopped
+            WidgetBridge.clear()
             return
         }
         var info: [String: Any] = [
@@ -145,6 +149,7 @@ final class Player: ObservableObject {
         if let a = artwork, a.0 == t.id { info[MPMediaItemPropertyArtwork] = a.1 }
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
+        WidgetBridge.publish(title: t.title, artist: t.artist, playing: isPlaying, coverPath: t.coverUrl, trackId: t.id)
         MPRemoteCommandCenter.shared().likeCommand.isActive = store?.isLiked(t.id) ?? false
         loadArtwork(t)
     }
@@ -255,7 +260,9 @@ final class Player: ObservableObject {
 
     private func load(_ i: Int, autoplay: Bool, at: Double = 0) {
         finishListen()
-        guard queue.indices.contains(i), let lib = store?.library, let t = lib.byId[queue[i]], let url = API.shared.streamURL(t) else { return }
+        guard queue.indices.contains(i), let lib = store?.library, let t = lib.byId[queue[i]] else { return }
+        // downloaded songs play from the phone (offline, no data); everything else streams
+        guard let url = Downloads.shared.localURL(t.id) ?? API.shared.streamURL(t) else { return }
         index = i
         position = at
         duration = t.duration
