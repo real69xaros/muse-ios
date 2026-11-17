@@ -127,6 +127,20 @@ struct SettingsView: View {
                 }
             }
 
+            // ---------- legal & support (pages on usemuse.space) ----------
+            Section {
+                Link(destination: URL(string: "https://usemuse.space/terms")!) { Label(tr("Όροι χρήσης"), systemImage: "doc.text") }
+                Link(destination: URL(string: "https://usemuse.space/privacy")!) { Label(tr("Απόρρητο"), systemImage: "hand.raised") }
+                Link(destination: URL(string: "https://usemuse.space/copyright")!) { Label(tr("Πνευματικά δικαιώματα"), systemImage: "c.circle") }
+                Link(destination: URL(string: "https://usemuse.space/contact")!) { Label(tr("Επικοινωνία & υποστήριξη"), systemImage: "envelope") }
+                Link(destination: URL(string: "https://usemuse.space/delete-account")!) { Label(tr("Διαγραφή λογαριασμού"), systemImage: "trash") }
+                    .foregroundStyle(.red)
+            } header: {
+                Text(tr("Νομικά & υποστήριξη"))
+            } footer: {
+                Text(tr("Σβήνει τον λογαριασμό και όλα τα δεδομένα του σε όλες τις συσκευές. Εκεί μπορείς να κατεβάσεις και αντίγραφο των δεδομένων σου."))
+            }
+
             // ---------- about ----------
             Section(tr("Σχετικά")) {
                 LabeledContent("Muse για iPhone", value: store.appVersion)
