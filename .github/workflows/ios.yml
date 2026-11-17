@@ -37,11 +37,6 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/Muse.app Payload/
-          # ad-hoc signature that carries the App Group entitlement (widgets share data with the
-          # app through it); AltStore / Sideloadly re-sign with your Apple ID and keep it
-          codesign -f -s - --entitlements MuseWidget/MuseWidget.entitlements Payload/Muse.app/PlugIns/MuseWidget.appex
-          codesign -f -s - --entitlements Muse/Muse.entitlements Payload/Muse.app
-          codesign -d --entitlements :- Payload/Muse.app | head -20
           zip -qry Muse.ipa Payload
           ls -la Muse.ipa
 

@@ -75,7 +75,6 @@ final class Player: ObservableObject {
 
     func attach(_ store: Store) {
         self.store = store
-        WidgetBridge.player = self
         restore()
     }
 
@@ -131,7 +130,6 @@ final class Player: ObservableObject {
         guard let t = current else {
             center.nowPlayingInfo = nil
             center.playbackState = .stopped
-            WidgetBridge.clear()
             return
         }
         var info: [String: Any] = [
@@ -149,7 +147,6 @@ final class Player: ObservableObject {
         if let a = artwork, a.0 == t.id { info[MPMediaItemPropertyArtwork] = a.1 }
         center.nowPlayingInfo = info
         center.playbackState = isPlaying ? .playing : .paused
-        WidgetBridge.publish(title: t.title, artist: t.artist, playing: isPlaying, coverPath: t.coverUrl, trackId: t.id)
         MPRemoteCommandCenter.shared().likeCommand.isActive = store?.isLiked(t.id) ?? false
         loadArtwork(t)
     }
