@@ -1,0 +1,482 @@
+import Foundation
+
+extension KeyedDecodingContainer {
+    /// Value for `key`, or `fallback` when it is missing, null or of another type.
+    func v<T: Decodable>(_ key: Key, _ fallback: T) -> T {
+        ((try? decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+    }
+    func opt<T: Decodable>(_ key: Key) -> T? {
+        (try? decodeIfPresent(T.self, forKey: key)) ?? nil
+    }
+}
+
+struct User: Codable, Hashable {
+    var id: String
+    var name: String
+    var email: String
+
+    enum CodingKeys: String, CodingKey { case id, name, email }
+    init(id: String, name: String, email: String) {
+        self.id = id
+        self.name = name
+        self.email = email
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.v(.name, "")
+        email = c.v(.email, "")
+    }
+}
+
+struct Auth: Decodable {
+    var token: String?
+    var user: User
+}
+
+struct UserWrap: Decodable {
+    var user: User
+}
+
+struct Track: Codable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var artist: String
+    var artistList: [String]
+    var albumArtist: String
+    var album: String
+    var year: Int?
+    var genre: String
+    var trackNumber: Int
+    var discNumber: Int
+    var duration: Double
+    var coverUrl: String?
+    var publicCoverUrl: String?
+    var streamUrl: String?
+    var hasLyrics: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, artist, albumArtist, album, year, genre, trackNumber, discNumber, duration, coverUrl, publicCoverUrl, streamUrl, hasLyrics
+        case artistList = "artists"
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = c.v(.title, "")
+        artist = c.v(.artist, "")
+        artistList = c.v(.artistList, [])
+        albumArtist = c.v(.albumArtist, "")
+        album = c.v(.album, "")
+        year = c.opt(.year)
+        genre = c.v(.genre, "")
+        trackNumber = c.v(.trackNumber, 0)
+        discNumber = c.v(.discNumber, 0)
+        duration = c.v(.duration, 0)
+        coverUrl = c.opt(.coverUrl)
+        publicCoverUrl = c.opt(.publicCoverUrl)
+        streamUrl = c.opt(.streamUrl)
+        hasLyrics = c.v(.hasLyrics, true)
+    }
+
+    var albumArtistOrArtist: String { albumArtist.isEmpty ? artist : albumArtist }
+    var albumKey: String { "al:\(albumArtistOrArtist.lowercased())|\(album.lowercased())" }
+    /// Every credited artist: the server's list, else split from the name ("A feat. B" → A, B).
+    var artists: [String] {
+        if !artistList.isEmpty { return artistList }
+        let s = splitArtists(artist)
+        return s.isEmpty ? [artist] : s
+    }
+    var artistKey: String { Muse.artistKey(artists.first ?? artist) }
+}
+
+func artistKey(_ name: String) -> String { "ar:\(name.trimmingCharacters(in: .whitespaces).lowercased())" }
+
+func splitArtists(_ s: String) -> [String] {
+    var x = s
+    // commas, "&" and "/" are not split: they are part of real names ("Tyler, The Creator", "AC/DC")
+    for sep in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " Feat. ", " Feat ", " Ft. ", " FT. ", " Featuring "] {
+        x = x.replacingOccurrences(of: sep, with: ";")
+    }
+    var seen = Set<String>()
+    var out: [String] = []
+    for part in x.split(separator: ";") {
+        let n = part.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "()")).trimmingCharacters(in: .whitespaces)
+        if !n.isEmpty && seen.insert(n.lowercased()).inserted {
+            out.append(n)
+        }
+    }
+    return out
+}
+
+struct Playlist: Codable, Hashable, Identifiable {
+    var id: String
+    var name: String
+    var trackIds: [String]
+    var isPublic: Bool
+    var ownerId: String
+    var ownerName: String
+    var muse: Bool
+    var key: String
+    var colors: [String]
+    var saved: Bool
+    var imageUrl: String?
+    var ownerAvatar: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, trackIds, ownerId, ownerName, muse, key, colors, saved, imageUrl, ownerAvatar
+        case isPublic = "public"
+    }
+
+    init(id: String, name: String, trackIds: [String] = []) {
+        self.id = id
+        self.name = name
+        self.trackIds = trackIds
+        isPublic = true
+        ownerId = ""
+        ownerName = ""
+        muse = false
+        key = ""
+        colors = []
+        saved = false
+        imageUrl = nil
+        ownerAvatar = nil
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.v(.name, "")
+        trackIds = c.v(.trackIds, [])
+        isPublic = c.v(.isPublic, true)
+        ownerId = c.v(.ownerId, "")
+        ownerName = c.v(.ownerName, "")
+        muse = c.v(.muse, false)
+        key = c.v(.key, "")
+        colors = c.v(.colors, [])
+        saved = c.v(.saved, false)
+        imageUrl = c.opt(.imageUrl)
+        ownerAvatar = c.opt(.ownerAvatar)
+    }
+}
+
+struct Prefs: Codable, Hashable {
+    var lang: String?
+}
+
+struct UserState: Codable {
+    var playlists: [Playlist]
+    var likedTrackIds: [String]
+    var followedArtists: [String]
+    var savedPlaylists: [Playlist]
+    var prefs: Prefs?
+    var avatarUrl: String?
+    var libraryVersion: String
+
+    enum CodingKeys: String, CodingKey { case playlists, likedTrackIds, followedArtists, savedPlaylists, prefs, avatarUrl, libraryVersion }
+
+    init() {
+        playlists = []
+        likedTrackIds = []
+        followedArtists = []
+        savedPlaylists = []
+        prefs = nil
+        avatarUrl = nil
+        libraryVersion = ""
+    }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        playlists = c.v(.playlists, [])
+        likedTrackIds = c.v(.likedTrackIds, [])
+        followedArtists = c.v(.followedArtists, [])
+        savedPlaylists = c.v(.savedPlaylists, [])
+        prefs = c.opt(.prefs)
+        avatarUrl = c.opt(.avatarUrl)
+        libraryVersion = c.v(.libraryVersion, "")
+    }
+}
+
+struct Page: Decodable {
+    var items: [Track]
+    var total: Int?
+    enum CodingKeys: String, CodingKey { case items, total }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        items = c.v(.items, [])
+        total = c.opt(.total)
+    }
+}
+
+struct LyricLine: Decodable, Hashable {
+    var time: Double
+    var text: String
+    enum CodingKeys: String, CodingKey { case time, text }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        time = c.v(.time, 0)
+        text = c.v(.text, "")
+    }
+}
+
+struct Lyrics: Decodable {
+    var synced: Bool
+    var lines: [LyricLine]
+    enum CodingKeys: String, CodingKey { case synced, lines }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        synced = c.v(.synced, false)
+        lines = c.v(.lines, [])
+    }
+}
+
+struct ArtistInfo: Decodable {
+    var bio: String?
+    var imageUrl: String?
+}
+
+/// One listen, for the server's listening stats (same as the desktop and Android apps).
+struct Listen: Codable {
+    var trackId: String
+    var listenedMs: Int64
+    var startedAt: Int64
+    var tzOffset: Int
+}
+
+struct ErrorBody: Decodable {
+    var error: String?
+    var message: String?
+}
+
+/// Greek-friendly search folding: lowercase + strip accents, ς→σ.
+func fold(_ s: String) -> String {
+    var out = ""
+    out.reserveCapacity(s.count)
+    for ch in s.lowercased() {
+        switch ch {
+        case "ά": out.append("α")
+        case "έ": out.append("ε")
+        case "ή": out.append("η")
+        case "ί", "ϊ", "ΐ": out.append("ι")
+        case "ό": out.append("ο")
+        case "ύ", "ϋ", "ΰ": out.append("υ")
+        case "ώ": out.append("ω")
+        case "ς": out.append("σ")
+        case "à", "á", "â", "ä", "ã": out.append("a")
+        case "è", "é", "ê", "ë": out.append("e")
+        case "ì", "í", "î", "ï": out.append("i")
+        case "ò", "ó", "ô", "ö", "õ": out.append("o")
+        case "ù", "ú", "û", "ü": out.append("u")
+        default: out.append(ch)
+        }
+    }
+    return out
+}
+
+/* ---------------- library index ---------------- */
+
+struct Album: Hashable, Identifiable {
+    var key: String
+    var title: String
+    var artist: String
+    var artistKey: String
+    var year: Int?
+    var cover: String?
+    var tracks: [Track]
+    var id: String { key }
+    var kind: String { tracks.count > 3 ? "Album" : (tracks.count > 1 ? "EP" : "Single") }
+    var duration: Double { tracks.reduce(0) { $0 + $1.duration } }
+}
+
+struct Artist: Hashable, Identifiable {
+    var key: String
+    var name: String
+    var cover: String?
+    var tracks: [Track]
+    var albums: [String]
+    var appears: [String]
+    var genres: [String]
+    var id: String { key }
+}
+
+/// In-memory index built from the flat track list (same rules as the desktop and Android apps).
+final class Library {
+    let tracks: [Track]
+    let byId: [String: Track]
+    let albums: [String: Album]
+    let albumOrder: [String]
+    let artists: [String: Artist]
+    let artistOrder: [String]
+    private let searchKeys: [String: String]
+
+    static let empty = Library([])
+
+    init(_ list: [Track]) {
+        let fixed: [Track] = list.map { t in
+            var t = t
+            if t.artist.isEmpty { t.artist = tr("Άγνωστος καλλιτέχνης") }
+            if t.album.isEmpty { t.album = tr("Άγνωστο album") }
+            return t
+        }
+        tracks = fixed
+        var byId: [String: Track] = [:]
+        var keys: [String: String] = [:]
+        var albumTracks: [String: [Track]] = [:]
+        var albumSeen: [String] = []
+        for t in fixed {
+            byId[t.id] = t
+            keys[t.id] = fold("\(t.title) \(t.artist) \(t.album)")
+            if albumTracks[t.albumKey] == nil { albumSeen.append(t.albumKey) }
+            albumTracks[t.albumKey, default: []].append(t)
+        }
+        self.byId = byId
+        searchKeys = keys
+
+        var albums: [String: Album] = [:]
+        for k in albumSeen {
+            let sorted = (albumTracks[k] ?? []).sorted { a, b in
+                if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
+                if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
+                return a.title < b.title
+            }
+            guard let f = sorted.first else { continue }
+            albums[k] = Album(
+                key: k, title: f.album, artist: f.albumArtistOrArtist, artistKey: Muse.artistKey(f.albumArtistOrArtist),
+                year: sorted.compactMap { $0.year }.first, cover: sorted.compactMap { $0.coverUrl }.first, tracks: sorted
+            )
+        }
+        self.albums = albums
+        albumOrder = albums.values.sorted { a, b in
+            if (a.year ?? 0) != (b.year ?? 0) { return (a.year ?? 0) > (b.year ?? 0) }
+            return a.title.lowercased() < b.title.lowercased()
+        }.map { $0.key }
+
+        struct Acc {
+            var name: String
+            var tracks: [Track] = []
+            var albums: [String] = []
+            var appears: [String] = []
+            var genres: [String] = []
+        }
+        var acc: [String: Acc] = [:]
+        func add(_ list: inout [String], _ v: String) {
+            if !list.contains(v) { list.append(v) }
+        }
+        for t in fixed {
+            for (i, name) in t.artists.enumerated() {
+                let k = Muse.artistKey(name)
+                var a = acc[k] ?? Acc(name: name)
+                a.tracks.append(t)
+                if !t.genre.isEmpty { add(&a.genres, t.genre) }
+                if i == 0 && Muse.artistKey(t.albumArtistOrArtist) == k {
+                    add(&a.albums, t.albumKey)
+                } else {
+                    add(&a.appears, t.albumKey)
+                }
+                acc[k] = a
+            }
+            // The album artist owns the album even if not credited on every track.
+            let ak = Muse.artistKey(t.albumArtistOrArtist)
+            var owner = acc[ak] ?? Acc(name: t.albumArtistOrArtist)
+            add(&owner.albums, t.albumKey)
+            acc[ak] = owner
+        }
+        var artists: [String: Artist] = [:]
+        for (k, a) in acc where !a.tracks.isEmpty {
+            let albs = a.albums.sorted { (albums[$0]?.year ?? 0) > (albums[$1]?.year ?? 0) }
+            artists[k] = Artist(
+                key: k, name: a.name,
+                cover: albs.compactMap { albums[$0]?.cover }.first ?? a.tracks.compactMap { $0.coverUrl }.first,
+                tracks: a.tracks, albums: albs, appears: a.appears.filter { !a.albums.contains($0) }, genres: a.genres
+            )
+        }
+        self.artists = artists
+        artistOrder = artists.values.sorted { $0.name.lowercased() < $1.name.lowercased() }.map { $0.key }
+    }
+
+    func search(_ q: String) -> [Track] {
+        let words = fold(q).split(separator: " ").map(String.init).filter { !$0.isEmpty }
+        if words.isEmpty { return [] }
+        return tracks.filter { t in
+            let k = searchKeys[t.id] ?? ""
+            return words.allSatisfy { k.contains($0) }
+        }
+    }
+    func searchArtists(_ q: String) -> [Artist] {
+        let f = fold(q.trimmingCharacters(in: .whitespaces))
+        if f.isEmpty { return [] }
+        return artists.values.filter { fold($0.name).contains(f) }.sorted { $0.tracks.count > $1.tracks.count }
+    }
+    func searchAlbums(_ q: String) -> [Album] {
+        let f = fold(q.trimmingCharacters(in: .whitespaces))
+        if f.isEmpty { return [] }
+        return albums.values.filter { fold($0.title).contains(f) || fold($0.artist).contains(f) }
+    }
+
+    /// (key, name, song count), most songs first.
+    func genres() -> [(key: String, name: String, count: Int)] {
+        var counts: [String: (String, Int)] = [:]
+        for t in tracks {
+            for g in t.genre.split(separator: ";") {
+                let name = g.trimmingCharacters(in: .whitespaces)
+                if name.isEmpty { continue }
+                let k = name.lowercased()
+                let cur = counts[k] ?? (name, 0)
+                counts[k] = (cur.0, cur.1 + 1)
+            }
+        }
+        return counts.map { (key: $0.key, name: $0.value.0, count: $0.value.1) }.sorted { $0.count > $1.count }
+    }
+    func genreTracks(_ key: String) -> [Track] {
+        tracks.filter { t in t.genre.split(separator: ";").contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == key } }
+    }
+}
+
+/* ---------------- Made by Muse charts ---------------- */
+
+func chartTitle(_ p: Playlist) -> String {
+    switch p.key {
+    case "top50_global": return tr("Top 50 Παγκόσμια")
+    case "top50_greece": return tr("Top 50 Ελλάδα")
+    case "viral": return "Viral 50"
+    case "hiphop": return "Hip-Hop Central"
+    case "greek_hiphop": return tr("Ελληνικό Rap")
+    case "pop": return "Pop Rising"
+    case "dance": return "Dance Party"
+    case "new": return tr("Νέες κυκλοφορίες")
+    case "throwback": return "Throwback"
+    case "chill": return "Chill Vibes"
+    case "onrepeat": return tr("Σε επανάληψη")
+    default: return p.name
+    }
+}
+
+func chartDesc(_ p: Playlist) -> String {
+    switch p.key {
+    case "top50_global": return tr("Τα 50 τραγούδια που ακούγονται περισσότερο στο Muse αυτή τη στιγμή.")
+    case "top50_greece": return tr("Τα 50 πιο δημοφιλή ελληνικά τραγούδια στο Muse.")
+    case "viral": return tr("Τα τραγούδια που ανεβαίνουν πιο γρήγορα αυτή την εβδομάδα.")
+    case "hiphop": return tr("Το καλύτερο hip-hop και rap του Muse.")
+    case "greek_hiphop": return tr("Τα πιο δυνατά ελληνικά rap κομμάτια.")
+    case "pop": return tr("Οι μεγαλύτερες pop επιτυχίες τώρα.")
+    case "dance": return tr("Dance, house και electronic για πάρτι.")
+    case "new": return tr("Οι πιο πρόσφατες κυκλοφορίες της βιβλιοθήκης.")
+    case "throwback": return tr("Επιτυχίες από τα παλιά.")
+    case "chill": return tr("Χαλαρά κομμάτια για να ηρεμήσεις.")
+    case "onrepeat": return tr("Τα τραγούδια που ακούς περισσότερο τον τελευταίο μήνα.")
+    default: return tr("Playlist από το Muse")
+    }
+}
+
+func playlistTitle(_ p: Playlist) -> String { p.muse ? chartTitle(p) : p.name }
+
+func fmtTime(_ s: Double) -> String {
+    guard s.isFinite, s > 0 else { return "0:00" }
+    let t = Int(s.rounded(.down))
+    return String(format: "%d:%02d", t / 60, t % 60)
+}
+
+func fmtLong(_ s: Double) -> String {
+    let m = Int(s / 60)
+    if m >= 60 { return tr("\(m / 60) ώ \(m % 60) λ") }
+    return tr("\(m) λεπτά")
+}

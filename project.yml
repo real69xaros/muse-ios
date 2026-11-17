@@ -1,0 +1,44 @@
+name: Muse
+options:
+  bundleIdPrefix: space.usemuse
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: ""
+targets:
+  Muse:
+    type: application
+    platform: iOS
+    sources:
+      - path: Muse/Sources
+      - path: Muse/Resources/i18n
+        buildPhase: resources
+      - path: Muse/Assets.xcassets
+    info:
+      path: Muse/Info.plist
+      properties:
+        CFBundleDisplayName: Muse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIBackgroundModes: [audio]
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: space.usemuse.muse
+            CFBundleURLSchemes: [muse]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: space.usemuse.muse
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_BITCODE: NO
+        CODE_SIGN_STYLE: Automatic

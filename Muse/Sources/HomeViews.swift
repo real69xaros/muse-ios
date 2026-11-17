@@ -1,0 +1,384 @@
+import SwiftUI
+
+/* ---------------- Home ---------------- */
+
+struct HomeView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+
+    private var greeting: String {
+        let h = Calendar.current.component(.hour, from: Date())
+        let first = store.user?.name.split(separator: " ").first.map(String.init) ?? ""
+        let base = h < 12 ? tr("Καλημέρα") : (h < 18 ? tr("Καλησπέρα") : tr("Καλό βράδυ"))
+        return first.isEmpty ? base : "\(base), \(first)"
+    }
+
+    private var quick: [QuickItem] {
+        var out: [QuickItem] = [.liked]
+        for p in store.playlists.prefix(3) { out.append(.playlist(p)) }
+        for k in store.recentAlbums where out.count < 6 {
+            if let a = store.library.albums[k] { out.append(.album(a)) }
+        }
+        for p in store.saved where out.count < 6 { out.append(.playlist(p)) }
+        return out
+    }
+
+    private var recentAlbums: [Album] { store.recentAlbums.compactMap { store.library.albums[$0] }.prefix(12).map { $0 } }
+
+    private var topArtists: [Artist] {
+        let plays = store.plays
+        return store.library.artists.values
+            .map { a in (a, a.tracks.reduce(0) { $0 + (plays[$1.id] ?? 0) }) }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.tracks.count > $1.0.tracks.count }
+            .prefix(12).map { $0.0 }
+    }
+
+    /// Stable "random" albums that change once a day.
+    private var rediscover: [Album] {
+        let day = Int(Date().timeIntervalSince1970 / 86400)
+        return store.library.albumOrder.sorted { hash($0, day) < hash($1, day) }.prefix(12).compactMap { store.library.albums[$0] }
+    }
+    private func hash(_ s: String, _ salt: Int) -> UInt64 {
+        var h: UInt64 = 1469598103934665603 ^ UInt64(salt)
+        for b in s.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        return h
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(greeting).font(.title.weight(.heavy)).foregroundColor(.white)
+                    Spacer()
+                    NavigationLink(value: Route.settings) {
+                        Image(systemName: "gearshape").font(.title3).foregroundColor(.white)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(quick) { q in QuickCard(item: q) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+
+                if store.loadingLibrary && store.library.tracks.isEmpty {
+                    ProgressView().frame(maxWidth: .infinity).padding(40)
+                }
+
+                if !store.charts.isEmpty {
+                    Shelf(title: tr("Φτιαγμένα από το Muse")) {
+                        ForEach(store.charts) { c in PlaylistTile(p: c) }
+                    }
+                }
+                if !recentAlbums.isEmpty {
+                    Shelf(title: tr("Παίχτηκαν πρόσφατα")) {
+                        ForEach(recentAlbums) { a in AlbumTile(album: a) }
+                    }
+                }
+                if !topArtists.isEmpty {
+                    Shelf(title: tr("Οι καλλιτέχνες σου")) {
+                        ForEach(topArtists) { a in ArtistTile(artist: a) }
+                    }
+                }
+                if !rediscover.isEmpty {
+                    Shelf(title: tr("Ανακάλυψε ξανά")) {
+                        ForEach(rediscover) { a in AlbumTile(album: a) }
+                    }
+                }
+                let mine = store.playlists + store.saved.filter { !$0.muse }
+                if !mine.isEmpty {
+                    Shelf(title: tr("Τα playlists σου")) {
+                        ForEach(mine) { p in PlaylistTile(p: p) }
+                    }
+                }
+            }
+            .padding(.bottom, 20)
+        }
+        .background(
+            LinearGradient(colors: [Theme.accent.opacity(0.35), Theme.bg], startPoint: .top, endPoint: .center).ignoresSafeArea()
+        )
+        .refreshable { await store.loadLibrary() }
+        .playerInset()
+        .navigationBarHidden(true)
+    }
+}
+
+enum QuickItem: Identifiable {
+    case liked
+    case playlist(Playlist)
+    case album(Album)
+    var id: String {
+        switch self {
+        case .liked: return "liked"
+        case .playlist(let p): return "p:" + p.id
+        case .album(let a): return "a:" + a.key
+        }
+    }
+}
+
+struct QuickCard: View {
+    @EnvironmentObject var store: Store
+    let item: QuickItem
+
+    var body: some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 10) {
+                art.frame(width: 54, height: 54)
+                Text(title).font(.footnote.weight(.bold)).foregroundColor(.white).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .frame(height: 54)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.09)))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var route: Route {
+        switch item {
+        case .liked: return .liked
+        case .playlist(let p): return .playlist(p.id)
+        case .album(let a): return .album(a.key)
+        }
+    }
+    private var title: String {
+        switch item {
+        case .liked: return tr("Αγαπημένα τραγούδια")
+        case .playlist(let p): return playlistTitle(p)
+        case .album(let a): return a.title
+        }
+    }
+    @ViewBuilder private var art: some View {
+        switch item {
+        case .liked: LikedArt(size: 54)
+        case .playlist(let p): PlaylistArt(p: p, size: 54)
+        case .album(let a): Cover(path: a.cover, seed: a.key, size: 54, corner: 0)
+        }
+    }
+}
+
+/* ---------------- Search ---------------- */
+
+struct SearchView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @State private var query = ""
+    @State private var remote: [Playlist] = []
+
+    private let colors: [Color] = [Color(hex: "#E13300"), Color(hex: "#1E3264"), Color(hex: "#8D67AB"), Color(hex: "#148A08"), Color(hex: "#BA5D07"), Color(hex: "#E8115B"), Color(hex: "#509BF5"), Color(hex: "#27856A")]
+
+    var body: some View {
+        ScrollView {
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                browse
+            } else {
+                results
+            }
+        }
+        .navigationTitle(tr("Αναζήτηση"))
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Τι θέλεις να ακούσεις;"))
+        .autocorrectionDisabled()
+        .task(id: query) {
+            let q = query.trimmingCharacters(in: .whitespaces)
+            guard q.count >= 2 else {
+                remote = []
+                return
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if Task.isCancelled { return }
+            remote = (try? await API.shared.searchPlaylists(q)) ?? []
+        }
+        .playerInset()
+        .background(Theme.bg)
+    }
+
+    private var browse: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle(title: tr("Περιήγηση σε όλα"))
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                let genres = Array(store.library.genres().prefix(24))
+                ForEach(0..<genres.count, id: \.self) { i in
+                    let g = genres[i]
+                    NavigationLink(value: Route.genre(g.key, g.name)) {
+                        ZStack(alignment: .topLeading) {
+                            colors[i % colors.count]
+                            Text(g.name).font(.headline.weight(.bold)).foregroundColor(.white).padding(12).lineLimit(2)
+                        }
+                        .frame(height: 96)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private var results: some View {
+        let q = query
+        let songs = store.library.search(q)
+        let artists = store.library.searchArtists(q)
+        let albums = store.library.searchAlbums(q)
+        return VStack(alignment: .leading, spacing: 0) {
+            if songs.isEmpty && artists.isEmpty && albums.isEmpty && remote.isEmpty {
+                Text(tr("Δεν βρέθηκε τίποτα για «\(q)»")).foregroundColor(Theme.muted).padding(30).frame(maxWidth: .infinity)
+            }
+            if let a = artists.first {
+                SectionTitle(title: tr("Κορυφαίο αποτέλεσμα"))
+                NavigationLink(value: Route.artist(a.key)) {
+                    HStack(spacing: 14) {
+                        Cover(path: a.cover, seed: a.key, size: 84, circle: true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(a.name).font(.title2.weight(.bold)).foregroundColor(.white)
+                            Text(tr("Καλλιτέχνης")).font(.subheadline).foregroundColor(Theme.muted)
+                        }
+                        Spacer()
+                    }
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                    .padding(.horizontal, 16)
+                }
+                .buttonStyle(.plain)
+            }
+            if !songs.isEmpty {
+                SectionTitle(title: tr("Τραγούδια"))
+                TrackList(tracks: Array(songs.prefix(30)), context: tr("Αναζήτηση: \(q)"))
+            }
+            if artists.count > 1 {
+                Shelf(title: tr("Καλλιτέχνες")) {
+                    ForEach(artists.prefix(15)) { a in ArtistTile(artist: a, width: 110) }
+                }
+            }
+            if !albums.isEmpty {
+                Shelf(title: "Albums") {
+                    ForEach(albums.prefix(15)) { a in AlbumTile(album: a, width: 130) }
+                }
+            }
+            if !remote.isEmpty {
+                Shelf(title: "Playlists") {
+                    ForEach(remote) { p in PlaylistTile(p: p, width: 130) }
+                }
+            }
+        }
+        .padding(.bottom, 20)
+    }
+}
+
+/* ---------------- Library ---------------- */
+
+struct LibraryView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var router: Router
+    @State private var filter = 0
+    @State private var az = false
+    @State private var creating = false
+    @State private var newName = ""
+
+    private struct Entry: Identifiable {
+        let id: String
+        let name: String
+        let sub: String
+        let route: Route
+        let art: AnyView
+    }
+
+    private var entries: [Entry] {
+        var out: [Entry] = []
+        if filter == 0 || filter == 1 {
+            out.append(Entry(id: "liked", name: tr("Αγαπημένα τραγούδια"), sub: tr("Playlist · \(store.liked.count) τραγούδια"), route: .liked, art: AnyView(LikedArt(size: 58))))
+            for p in store.playlists + store.saved {
+                let sub = p.muse ? "Playlist · Muse" : (store.isOwn(p.id) ? tr("Playlist · \(p.trackIds.count) τραγούδια") : "Playlist · \(p.ownerName)")
+                out.append(Entry(id: "p" + p.id, name: playlistTitle(p), sub: sub, route: .playlist(p.id), art: AnyView(PlaylistArt(p: p, size: 58))))
+            }
+        }
+        if filter == 0 || filter == 2 {
+            for name in store.followed {
+                if let a = store.library.artists[artistKey(name)] {
+                    out.append(Entry(id: "a" + a.key, name: a.name, sub: tr("Καλλιτέχνης"), route: .artist(a.key), art: AnyView(Cover(path: a.cover, seed: a.key, size: 58, circle: true))))
+                }
+            }
+        }
+        if filter == 0 || filter == 3 {
+            for k in store.recentAlbums {
+                if let al = store.library.albums[k] {
+                    out.append(Entry(id: "al" + k, name: al.title, sub: "Album · \(al.artist)", route: .album(k), art: AnyView(Cover(path: al.cover, seed: k, size: 58))))
+                }
+            }
+        }
+        if az { out.sort { fold($0.name) < fold($1.name) } }
+        return out
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if filter != 0 {
+                            Button { filter = 0 } label: {
+                                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundColor(.white).frame(width: 32, height: 32).background(Circle().fill(Theme.card2))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForEach([1, 2, 3], id: \.self) { f in
+                            if filter == 0 || filter == f {
+                                Chip(title: f == 1 ? "Playlists" : (f == 2 ? tr("Καλλιτέχνες") : "Albums"), on: filter == f) { filter = filter == f ? 0 : f }
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+
+                HStack {
+                    Spacer()
+                    Button { az.toggle() } label: {
+                        Label(az ? tr("Α-Ω") : tr("Πρόσφατα"), systemImage: "arrow.up.arrow.down").font(.footnote.weight(.semibold)).foregroundColor(Theme.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listRowBackground(Color.clear)
+
+                ForEach(entries) { e in
+                    NavigationLink(value: e.route) {
+                        HStack(spacing: 12) {
+                            e.art
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(e.name).foregroundColor(.white).lineLimit(1)
+                                Text(e.sub).font(.subheadline).foregroundColor(Theme.muted).lineLimit(1)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                if entries.count <= 1 && filter != 3 {
+                    Text(tr("Ακολούθησε καλλιτέχνες ή φτιάξε ένα playlist με το + και θα εμφανίζονται εδώ.")).font(.subheadline).foregroundColor(Theme.muted)
+                        .listRowBackground(Color.clear)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
+        .navigationTitle(tr("Η βιβλιοθήκη σου"))
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { creating = true } label: { Image(systemName: "plus") }
+            }
+        }
+        .alert(tr("Νέο playlist"), isPresented: $creating) {
+            TextField(tr("Όνομα playlist"), text: $newName)
+            Button(tr("Δημιουργία")) {
+                let id = store.createPlaylist(newName)
+                newName = ""
+                router.library.append(.playlist(id))
+            }
+            Button(tr("Άκυρο"), role: .cancel) {}
+        }
+        .refreshable { await store.loadLibrary() }
+        .playerInset()
+    }
+}

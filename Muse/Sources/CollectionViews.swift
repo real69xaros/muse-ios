@@ -1,0 +1,357 @@
+import SwiftUI
+
+private func isPlaying(_ player: Player, context: String, ids: [String]) -> Bool {
+    player.isPlaying && player.contextName == context && player.current.map { ids.contains($0.id) } == true
+}
+
+/* ---------------- Album ---------------- */
+
+struct AlbumView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var router: Router
+    let key: String
+    @State private var color = Theme.card2
+
+    var body: some View {
+        if let al = store.library.albums[key] {
+            let ids = al.tracks.map { $0.id }
+            let ctx = al.title
+            ScrollView {
+                VStack(spacing: 0) {
+                    CollectionHeader(
+                        kind: al.kind, title: al.title,
+                        subtitle: [al.artist, al.year.map(String.init), tr("\(al.tracks.count) τραγούδια"), fmtLong(al.duration)].compactMap { $0 }.joined(separator: " · "),
+                        color: color
+                    ) {
+                        Cover(path: al.cover, seed: al.key, size: 230, corner: 8, loadSize: 600)
+                    }
+                    PlayRow(
+                        shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
+                        onShuffle: { player.cycleShuffle() },
+                        onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
+                        extra: AnyView(HStack(spacing: 18) {
+                            NavigationLink(value: Route.artist(al.artistKey)) {
+                                Cover(path: store.library.artists[al.artistKey]?.cover, seed: al.artistKey, size: 30, circle: true)
+                            }
+                            Menu {
+                                Button { player.addToQueue(ids) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
+                                Button { router.addToPlaylist = ids } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
+                            } label: {
+                                Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
+                            }
+                        })
+                    )
+                    TrackList(tracks: al.tracks, context: ctx, numbered: true, showCover: false)
+                    let more = (store.library.artists[al.artistKey]?.albums ?? []).filter { $0 != al.key }.compactMap { store.library.albums[$0] }
+                    if !more.isEmpty {
+                        Shelf(title: tr("Περισσότερα από \(al.artist)")) {
+                            ForEach(more) { a in AlbumTile(album: a, width: 130) }
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .modifier(CoverColor(path: al.cover, color: $color))
+            .background(Theme.bg)
+            .navigationBarTitleDisplayMode(.inline)
+            .playerInset()
+        } else {
+            Text(tr("Το album δεν βρέθηκε")).foregroundColor(Theme.muted)
+        }
+    }
+}
+
+/* ---------------- Artist ---------------- */
+
+struct ArtistView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    let key: String
+    @State private var color = Theme.card2
+    @State private var showAllPopular = false
+    @State private var showBio = false
+
+    var body: some View {
+        if let ar = store.library.artists[key] {
+            let popular = ar.tracks.sorted { (store.plays[$0.id] ?? 0, $0.year ?? 0) > (store.plays[$1.id] ?? 0, $1.year ?? 0) }
+            let ids = ar.tracks.map { $0.id }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .bottomLeading) {
+                        Cover(path: ar.cover, seed: ar.key, size: UIScreen.main.bounds.width, corner: 0, loadSize: 900)
+                            .frame(height: 300)
+                            .clipped()
+                        LinearGradient(colors: [.clear, Theme.bg], startPoint: .center, endPoint: .bottom)
+                        Text(ar.name).font(.system(size: 42, weight: .heavy)).foregroundColor(.white).padding(16).lineLimit(2).minimumScaleFactor(0.5)
+                    }
+                    .frame(height: 300)
+
+                    Text(tr("\(ar.tracks.count) τραγούδια στη βιβλιοθήκη σου")).font(.subheadline).foregroundColor(Theme.muted).padding(.horizontal, 16)
+
+                    PlayRow(
+                        shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ar.name, ids: ids),
+                        onShuffle: { player.cycleShuffle() },
+                        onPlay: { isPlaying(player, context: ar.name, ids: ids) ? player.pause() : player.play(ids: popular.map { $0.id }, start: player.shuffle == .off ? 0 : nil, context: ar.name) },
+                        extra: AnyView(
+                            Button { store.toggleFollow(ar.name) } label: {
+                                let on = store.isFollowed(ar.name)
+                                Text(on ? tr("Ακολουθείς") : tr("Ακολούθησε"))
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundColor(on ? Theme.accent2 : .white)
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 7)
+                                    .overlay(Capsule().stroke(on ? Theme.accent2 : Color.white.opacity(0.6), lineWidth: 1.2))
+                            }
+                            .buttonStyle(.plain)
+                        )
+                    )
+
+                    SectionTitle(title: tr("Δημοφιλή"))
+                    TrackList(tracks: Array(popular.prefix(showAllPopular ? 30 : 5)), context: ar.name, numbered: true)
+                    if popular.count > 5 {
+                        Button(showAllPopular ? tr("Λιγότερα") : tr("Δες περισσότερα")) { showAllPopular.toggle() }
+                            .font(.subheadline.weight(.bold)).foregroundColor(Theme.muted).padding(.horizontal, 16).padding(.top, 6)
+                    }
+
+                    let albums = ar.albums.compactMap { store.library.albums[$0] }
+                    if !albums.isEmpty {
+                        Shelf(title: tr("Δισκογραφία")) {
+                            ForEach(albums) { a in AlbumTile(album: a, width: 140) }
+                        }
+                    }
+                    let appears = ar.appears.compactMap { store.library.albums[$0] }
+                    if !appears.isEmpty {
+                        Shelf(title: tr("Εμφανίζεται σε")) {
+                            ForEach(appears) { a in AlbumTile(album: a, width: 140) }
+                        }
+                    }
+
+                    SectionTitle(title: tr("Σχετικά"))
+                    let bio = store.artistInfo[ar.name]?.bio.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackBio(ar)
+                    Button { showBio = true } label: {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(tr("\(ar.tracks.count) τραγούδια στη βιβλιοθήκη σου")).font(.headline).foregroundColor(.white)
+                            Text(bio).font(.subheadline).foregroundColor(.white.opacity(0.85)).lineLimit(4).multilineTextAlignment(.leading)
+                        }
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(LinearGradient(colors: [color.opacity(0.7), Theme.card], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .padding(.horizontal, 16)
+                    }
+                    .buttonStyle(.plain)
+                    .sheet(isPresented: $showBio) {
+                        ScrollView { Text(bio).padding(20).foregroundColor(.white) }
+                            .background(Theme.bg)
+                            .presentationDetents([.medium, .large])
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .ignoresSafeArea(edges: .top)
+            .modifier(CoverColor(path: ar.cover, color: $color))
+            .background(Theme.bg)
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { store.loadArtistInfo(ar.name) }
+            .playerInset()
+        } else {
+            Text(tr("Ο καλλιτέχνης δεν βρέθηκε")).foregroundColor(Theme.muted)
+        }
+    }
+
+    private func fallbackBio(_ ar: Artist) -> String {
+        let years = ar.albums.compactMap { store.library.albums[$0]?.year }
+        var s = tr("\(ar.name): \(ar.tracks.count) τραγούδια σε \(ar.albums.count) κυκλοφορίες στη βιβλιοθήκη σου")
+        if !ar.genres.isEmpty { s += tr(", κυρίως \(ar.genres.prefix(3).joined(separator: ", "))") }
+        if let a = years.min(), let b = years.max() { s += tr(". Κυκλοφορίες από \(a) έως \(b)") }
+        return s + "."
+    }
+}
+
+/* ---------------- Playlist ---------------- */
+
+struct PlaylistView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var router: Router
+    @Environment(\.dismiss) var dismiss
+    let id: String
+    @State private var fetched: Playlist?
+    @State private var color = Theme.card2
+    @State private var renaming = false
+    @State private var newName = ""
+    @State private var confirmDelete = false
+    @State private var notFound = false
+
+    private var playlist: Playlist? { store.playlist(id) ?? fetched }
+
+    var body: some View {
+        Group {
+            if let p = playlist {
+                content(p)
+            } else if notFound {
+                Text(tr("Το playlist δεν βρέθηκε")).foregroundColor(Theme.muted)
+            } else {
+                ProgressView()
+            }
+        }
+        .task(id: id) {
+            if store.playlist(id) == nil || !(store.isOwn(id)) {
+                if let p = await store.fetchPlaylist(id) { fetched = p } else if store.playlist(id) == nil { notFound = true }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ p: Playlist) -> some View {
+        let tracks = store.playlistTracks(p)
+        let ids = tracks.map { $0.id }
+        let own = store.isOwn(p.id)
+        let ctx = playlistTitle(p)
+        let owner = p.muse ? "Muse" : (own ? (store.user?.name ?? "") : p.ownerName)
+        ScrollView {
+            VStack(spacing: 0) {
+                CollectionHeader(
+                    kind: p.isPublic || p.muse ? tr("Δημόσιο playlist") : tr("Ιδιωτικό playlist"),
+                    title: ctx,
+                    subtitle: [owner, tr("\(tracks.count) τραγούδια"), fmtLong(tracks.reduce(0) { $0 + $1.duration })].filter { !$0.isEmpty }.joined(separator: " · "),
+                    color: color
+                ) {
+                    PlaylistArt(p: p, size: 230)
+                }
+                if p.muse {
+                    Text(chartDesc(p)).font(.subheadline).foregroundColor(Theme.muted).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                PlayRow(
+                    shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
+                    onShuffle: { player.cycleShuffle() },
+                    onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
+                    extra: AnyView(HStack(spacing: 20) {
+                        if !own {
+                            Button { store.toggleSave(p) } label: {
+                                Image(systemName: store.isSaved(p.id) ? "checkmark.circle.fill" : "plus.circle")
+                                    .font(.title2).foregroundColor(store.isSaved(p.id) ? Theme.accent2 : Theme.muted)
+                            }
+                        }
+                        ShareLink(item: URL(string: "https://usemuse.space/p/\(p.id)")!) {
+                            Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
+                        }
+                        if own {
+                            Menu {
+                                Button { newName = p.name; renaming = true } label: { Label(tr("Μετονομασία"), systemImage: "pencil") }
+                                Button { store.setPublic(p.id, !p.isPublic) } label: {
+                                    p.isPublic ? Label(tr("Κάνε το ιδιωτικό"), systemImage: "lock") : Label(tr("Κάνε το δημόσιο"), systemImage: "globe")
+                                }
+                                Button(role: .destructive) { confirmDelete = true } label: { Label(tr("Διαγραφή playlist"), systemImage: "trash") }
+                            } label: {
+                                Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
+                            }
+                        }
+                    })
+                )
+                if tracks.isEmpty {
+                    VStack(spacing: 8) {
+                        Text(tr("Αυτό το playlist είναι άδειο")).font(.headline).foregroundColor(.white)
+                        Text(tr("Πρόσθεσε τραγούδια από το μενού ⋯ κάθε τραγουδιού.")).font(.subheadline).foregroundColor(Theme.muted)
+                    }
+                    .padding(30)
+                }
+                TrackList(tracks: tracks, context: ctx, playlistId: own ? p.id : nil, onRemove: own ? { (i: Int) in removeTrack(p, tracks: tracks, at: i) } : nil)
+            }
+            .padding(.bottom, 24)
+        }
+        .modifier(CoverColor(path: p.muse ? nil : store.playlistCover(p), color: $color))
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .playerInset()
+        .alert(tr("Μετονομασία"), isPresented: $renaming) {
+            TextField(tr("Όνομα playlist"), text: $newName)
+            Button(tr("Αποθήκευση")) { store.renamePlaylist(p.id, newName) }
+            Button(tr("Άκυρο"), role: .cancel) {}
+        }
+        .confirmationDialog(tr("Διαγραφή του «\(p.name)»;"), isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button(tr("Διαγραφή"), role: .destructive) {
+                store.deletePlaylist(p.id)
+                dismiss()
+            }
+        }
+    }
+
+    /// The row index is in the visible list (songs missing from the library are skipped there).
+    private func removeTrack(_ p: Playlist, tracks: [Track], at i: Int) {
+        guard tracks.indices.contains(i) else { return }
+        let id = tracks[i].id
+        var seen = 0
+        for (j, t) in p.trackIds.enumerated() where store.library.byId[t] != nil {
+            if seen == i && t == id {
+                store.removeFromPlaylist(p.id, at: IndexSet(integer: j))
+                return
+            }
+            seen += 1
+        }
+    }
+}
+
+/* ---------------- Liked songs ---------------- */
+
+struct LikedView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+
+    var body: some View {
+        let tracks = store.likedTracks()
+        let ids = tracks.map { $0.id }
+        let ctx = tr("Αγαπημένα τραγούδια")
+        ScrollView {
+            VStack(spacing: 0) {
+                CollectionHeader(kind: "Playlist", title: ctx, subtitle: tr("\(tracks.count) τραγούδια"), color: Theme.accent) {
+                    LikedArt(size: 200)
+                }
+                PlayRow(
+                    shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
+                    onShuffle: { player.cycleShuffle() },
+                    onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) }
+                )
+                if tracks.isEmpty {
+                    Text(tr("Τα τραγούδια που σου αρέσουν μπαίνουν εδώ. Πάτα την καρδιά σε ένα τραγούδι.")).font(.subheadline).foregroundColor(Theme.muted).padding(30)
+                }
+                TrackList(tracks: tracks, context: ctx)
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .playerInset()
+    }
+}
+
+/* ---------------- Genre ---------------- */
+
+struct GenreView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    let key: String
+    let name: String
+
+    var body: some View {
+        let tracks = store.library.genreTracks(key)
+        let ids = tracks.map { $0.id }
+        ScrollView {
+            VStack(spacing: 0) {
+                CollectionHeader(kind: tr("Είδος"), title: name, subtitle: tr("\(tracks.count) τραγούδια"), color: seedColor(key)) {
+                    EmptyView()
+                }
+                PlayRow(
+                    shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: name, ids: ids),
+                    onShuffle: { player.cycleShuffle() },
+                    onPlay: { isPlaying(player, context: name, ids: ids) ? player.pause() : player.play(ids: ids, start: nil, context: name) }
+                )
+                TrackList(tracks: tracks, context: name)
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .playerInset()
+    }
+}

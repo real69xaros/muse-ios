@@ -1,0 +1,194 @@
+import Foundation
+import Security
+
+/// HTTP error from the server (network problems are URLErrors → offline mode).
+struct APIError: LocalizedError {
+    let code: Int
+    let message: String
+    var errorDescription: String? { message }
+}
+
+extension Error {
+    var isUnauthorized: Bool { (self as? APIError)?.code == 401 }
+    /// No connection / server unreachable (not an HTTP error).
+    var isNetwork: Bool { self is URLError }
+}
+
+func enc(_ s: String) -> String {
+    var allowed = CharacterSet.alphanumerics
+    allowed.insert(charactersIn: "-._~")
+    return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+}
+
+/// The login token lives in the Keychain (encrypted, not in the app's files).
+enum Keychain {
+    private static let service = "space.usemuse.muse"
+    private static let account = "token"
+
+    static func get() -> String? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    static func set(_ token: String?) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+        SecItemDelete(q as CFDictionary)
+        guard let token, let data = token.data(using: .utf8) else { return }
+        var add = q
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+
+final class API {
+    static let shared = API()
+    static let base = "https://api.usemuse.space"
+    static let host = "api.usemuse.space"
+
+    var token: String? {
+        didSet { Keychain.set(token) }
+    }
+    let session: URLSession
+    private let decoder = JSONDecoder()
+
+    private init() {
+        token = Keychain.get()
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 25
+        cfg.urlCache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 300 << 20)
+        cfg.httpAdditionalHeaders = ["User-Agent": "Muse-iOS"]
+        session = URLSession(configuration: cfg)
+    }
+
+    func urlString(_ path: String) -> String {
+        if path.hasPrefix("http://") || path.hasPrefix("https://") { return path }
+        return API.base + "/" + path.drop(while: { $0 == "/" })
+    }
+
+    /// Adds the login token as `?token=` (streams and covers are loaded without our headers).
+    private func withToken(_ s: String) -> URL? {
+        guard let t = token, URL(string: s)?.host == API.host else { return URL(string: s) }
+        return URL(string: s + (s.contains("?") ? "&" : "?") + "token=" + enc(t))
+    }
+
+    func streamURL(_ t: Track) -> URL? { withToken(urlString(t.streamUrl ?? "/stream/\(enc(t.id))")) }
+
+    func coverURL(_ path: String?, size: Int) -> URL? {
+        guard let path, !path.isEmpty else { return nil }
+        let s = urlString(path)
+        return withToken(s + (s.contains("?") ? "&" : "?") + "size=\(size)")
+    }
+
+    func oauthStartURL(provider: String, loginId: String) -> URL? {
+        URL(string: urlString("/auth/\(provider)/start?login_id=\(enc(loginId))"))
+    }
+
+    @discardableResult
+    func call(_ method: String, _ path: String, json: Any? = nil, raw: Data? = nil, contentType: String? = nil, auth: String? = nil, headers: [String: String] = [:]) async throws -> (Int, Data, HTTPURLResponse) {
+        guard let url = URL(string: urlString(path)) else { throw APIError(code: 0, message: "bad url") }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        if let t = auth ?? token { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let json {
+            req.httpBody = try JSONSerialization.data(withJSONObject: json)
+            req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        } else if let raw {
+            req.httpBody = raw
+            req.setValue(contentType ?? "application/octet-stream", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw APIError(code: 0, message: "no response") }
+        if http.statusCode == 401 { throw APIError(code: 401, message: "UNAUTHORIZED") }
+        if http.statusCode == 304 { return (304, data, http) }
+        if !(200...299).contains(http.statusCode) {
+            let body = try? decoder.decode(ErrorBody.self, from: data)
+            throw APIError(code: http.statusCode, message: body?.error ?? body?.message ?? tr("Σφάλμα διακομιστή (\(http.statusCode))"))
+        }
+        return (http.statusCode, data, http)
+    }
+
+    func get<T: Decodable>(_ path: String) async throws -> T {
+        let (_, data, _) = try await call("GET", path)
+        return try decoder.decode(T.self, from: data)
+    }
+
+    func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any]) async throws -> T {
+        let (_, data, _) = try await call(method, path, json: body)
+        return try decoder.decode(T.self, from: data)
+    }
+
+    /* ---------- endpoints (same as the Android app) ---------- */
+
+    func login(_ login: String, _ password: String) async throws -> Auth {
+        try await send("POST", "/auth/login", ["login": login, "password": password])
+    }
+    func signup(name: String, email: String, password: String, invite: String) async throws -> Auth {
+        var b: [String: Any] = ["name": name, "email": email, "password": password]
+        if !invite.trimmingCharacters(in: .whitespaces).isEmpty { b["inviteCode"] = invite.trimmingCharacters(in: .whitespaces) }
+        return try await send("POST", "/auth/signup", b)
+    }
+    func forgot(_ email: String) async throws { try await call("POST", "/auth/forgot", json: ["email": email]) }
+    func logout(_ old: String?) async {
+        guard let old else { return }
+        _ = try? await call("POST", "/auth/logout", auth: old)
+    }
+    func me() async throws -> User { (try await get("/auth/me") as UserWrap).user }
+    func updateMe(name: String) async throws -> User { (try await send("PATCH", "/me", ["name": name]) as UserWrap).user }
+
+    /// nil when nothing changed since `etag` (HTTP 304).
+    func state(etag: String) async throws -> (UserState, String)? {
+        let (code, data, http) = try await call("GET", "/me/state", headers: etag.isEmpty ? [:] : ["If-None-Match": etag])
+        if code == 304 { return nil }
+        return (try decoder.decode(UserState.self, from: data), http.value(forHTTPHeaderField: "ETag") ?? "")
+    }
+
+    func tracks() async throws -> [Track] {
+        var all: [Track] = []
+        var off = 0
+        while true {
+            let p: Page = try await get("/library/tracks?offset=\(off)&limit=1000")
+            all += p.items
+            off += p.items.count
+            if p.items.count < 1000 || (p.total.map { all.count >= $0 } ?? false) { break }
+        }
+        return all
+    }
+
+    func lyrics(_ id: String) async -> Lyrics? {
+        guard let l: Lyrics = try? await get("/lyrics/\(enc(id))"), !l.lines.isEmpty else { return nil }
+        return l
+    }
+    func artistInfo(_ name: String) async -> ArtistInfo? { try? await get("/artists/\(enc(name))/info") }
+
+    func putPlaylist(_ p: Playlist) async throws {
+        try await call("PUT", "/playlists/\(enc(p.id))", json: ["name": p.name, "public": p.isPublic, "trackIds": p.trackIds])
+    }
+    func getPlaylist(_ id: String) async throws -> Playlist { try await get("/playlists/\(enc(id))") }
+    func savePlaylist(_ id: String, _ on: Bool) async throws { try await call(on ? "PUT" : "DELETE", "/playlists/\(enc(id))/save") }
+    func deletePlaylist(_ id: String) async throws { try await call("DELETE", "/playlists/\(enc(id))") }
+    func searchPlaylists(_ q: String) async throws -> [Playlist] { try await get("/search/playlists?q=\(enc(q))") }
+    func charts() async throws -> [Playlist] { try await get("/charts") }
+    func setLike(_ id: String, _ on: Bool) async throws { try await call(on ? "PUT" : "DELETE", "/likes/\(enc(id))") }
+    func setFollow(_ artist: String, _ on: Bool) async throws { try await call(on ? "PUT" : "DELETE", "/follows/\(enc(artist))") }
+
+    func listened(_ ls: [Listen]) async throws {
+        guard !ls.isEmpty else { return }
+        let data = try JSONEncoder().encode(ls)
+        try await call("POST", "/plays/batch", raw: data, contentType: "application/json")
+    }
+
+    /// nil while the user is still in the browser (HTTP 202).
+    func oauthPoll(_ loginId: String) async throws -> Auth? {
+        let (code, data, _) = try await call("GET", "/auth/oauth/poll?login_id=\(enc(loginId))")
+        if code == 202 || data.isEmpty { return nil }
+        return try decoder.decode(Auth.self, from: data)
+    }
+}

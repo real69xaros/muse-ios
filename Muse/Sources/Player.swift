@@ -1,0 +1,496 @@
+import AVFoundation
+import Foundation
+import MediaPlayer
+import SwiftUI
+import UIKit
+
+/// Playback. iOS shows the system media player everywhere from this one source of truth:
+/// lock screen, Control Center, Dynamic Island, StandBy, AirPlay, headphones / car buttons
+/// (MPNowPlayingInfoCenter + MPRemoteCommandCenter, with an active .playback audio session).
+@MainActor
+final class Player: ObservableObject {
+    enum Shuffle: Int { case off = 0, on = 1, smart = 2 }
+    enum Repeat: Int { case off = 0, all = 1, one = 2 }
+
+    @Published private(set) var queue: [String] = []
+    @Published private(set) var index: Int?
+    @Published private(set) var isPlaying = false
+    @Published private(set) var loading = false
+    @Published var position: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var shuffle: Shuffle = .off
+    @Published private(set) var repeatMode: Repeat = .off
+    @Published private(set) var contextName = ""
+    /// Songs Smart Shuffle added (marked in the queue).
+    @Published private(set) var recommended: Set<String> = []
+    @Published var sleepAt: Date?
+    @Published var sleepEndOfTrack = false
+    @Published var showNowPlaying = false
+
+    private let player = AVPlayer()
+    private weak var store: Store?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
+    private var rateObserver: NSKeyValueObservation?
+    /// Order the songs had before shuffle (to switch shuffle off again).
+    private var original: [String] = []
+    private var seenRecs: [String] = []
+    private var artwork: (String, MPMediaItemArtwork)?
+    private var artworkTask: Task<Void, Never>?
+    private var sleepTask: Task<Void, Never>?
+    // listen tracking: time actually playing (pauses excluded), one listen per song play
+    private var listenTrack: String?
+    private var listenStarted: Int64 = 0
+    private var listenedMs: Int64 = 0
+    private var lastTick: Double?
+
+    var current: Track? { index.flatMap { queue.indices.contains($0) ? store?.library.byId[queue[$0]] : nil } }
+
+    init() {
+        shuffle = Shuffle(rawValue: UserDefaults.standard.integer(forKey: "shuffle")) ?? .off
+        repeatMode = Repeat(rawValue: UserDefaults.standard.integer(forKey: "repeat")) ?? .off
+        player.automaticallyWaitsToMinimizeStalling = true
+        setupSession()
+        setupRemote()
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        }
+        rateObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+            let status = p.timeControlStatus
+            Task { @MainActor in
+                guard let self else { return }
+                self.loading = status == .waitingToPlayAtSpecifiedRate
+                let playing = status == .playing
+                if playing != self.isPlaying {
+                    self.isPlaying = playing
+                    self.updateNowPlaying()
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: .museSignedOut, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+    }
+
+    func attach(_ store: Store) {
+        self.store = store
+        restore()
+    }
+
+    /* ---------------- audio session ---------------- */
+
+    private func setupSession() {
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .default, policy: .longFormAudio)
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: s, queue: .main) { [weak self] n in
+            guard let info = n.userInfo, let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let resume = (info[AVAudioSessionInterruptionOptionKey] as? UInt).map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+            MainActor.assumeIsolated {
+                // a phone call / Siri: pause, and continue afterwards when iOS says so
+                if type == .ended && resume { self?.play() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: s, queue: .main) { [weak self] n in
+            guard let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt, AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+            // headphones unplugged / Bluetooth gone: pause instead of playing out loud
+            MainActor.assumeIsolated { self?.pause() }
+        }
+    }
+
+    /* ---------------- lock screen / Control Center / Dynamic Island ---------------- */
+
+    private func setupRemote() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
+        c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
+        c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
+        c.changePlaybackPositionCommand.addTarget { [weak self] e in
+            guard let e = e as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self?.seek(e.positionTime)
+            return .success
+        }
+        c.likeCommand.localizedTitle = tr("Αγαπημένα τραγούδια")
+        c.likeCommand.addTarget { [weak self] _ in
+            guard let self, let t = self.current else { return .noActionableNowPlayingItem }
+            self.store?.toggleLike(t.id)
+            self.updateNowPlaying()
+            return .success
+        }
+        c.skipForwardCommand.isEnabled = false
+        c.skipBackwardCommand.isEnabled = false
+    }
+
+    private func updateNowPlaying() {
+        let center = MPNowPlayingInfoCenter.default()
+        guard let t = current else {
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: t.title,
+            MPMediaItemPropertyArtist: t.artist,
+            MPMediaItemPropertyAlbumTitle: t.album,
+            MPMediaItemPropertyPlaybackDuration: duration > 0 ? duration : t.duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: index ?? 0,
+        ]
+        if let a = artwork, a.0 == t.id { info[MPMediaItemPropertyArtwork] = a.1 }
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
+        MPRemoteCommandCenter.shared().likeCommand.isActive = store?.isLiked(t.id) ?? false
+        loadArtwork(t)
+    }
+
+    private func loadArtwork(_ t: Track) {
+        if artwork?.0 == t.id { return }
+        artworkTask?.cancel()
+        guard let url = API.shared.coverURL(t.coverUrl, size: 600) else { return }
+        artworkTask = Task { [weak self] in
+            guard let img = await ImageLoader.shared.image(url) else { return }
+            guard let self, !Task.isCancelled, self.current?.id == t.id else { return }
+            let art = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+            self.artwork = (t.id, art)
+            self.updateNowPlaying()
+        }
+    }
+
+    /* ---------------- queue ---------------- */
+
+    private var taste: SmartShuffle.Taste {
+        SmartShuffle.Taste(liked: Set(store?.liked ?? []), recent: store?.recentTracks ?? [], seenRecs: Set(seenRecs))
+    }
+
+    /// Plays `ids` starting at `start` (nil = from a random song when shuffle is on).
+    func play(ids: [String], start: Int? = 0, context: String) {
+        guard let lib = store?.library, !ids.isEmpty else { return }
+        let first = start.flatMap { ids.indices.contains($0) ? ids[$0] : nil }
+        contextName = context
+        original = ids
+        recommended = []
+        if shuffle != .off {
+            let tracks = ids.compactMap { lib.byId[$0] }
+            let pick = first.flatMap { lib.byId[$0] } ?? tracks.randomElement()
+            let rest = tracks.filter { $0.id != pick?.id }
+            var order = SmartShuffle.order(rest, taste, before: pick)
+            if shuffle == .smart { order = smartMix(order, base: tracks) }
+            queue = (pick.map { [$0.id] } ?? []) + order.map { $0.id }
+            load(0, autoplay: true)
+        } else {
+            queue = ids
+            load(start ?? 0, autoplay: true)
+        }
+        showToastIfSmart()
+    }
+
+    func playTrack(_ t: Track, in list: [Track], context: String) {
+        let ids = list.map { $0.id }
+        play(ids: ids, start: ids.firstIndex(of: t.id) ?? 0, context: context)
+    }
+
+    private func smartMix(_ order: [Track], base: [Track]) -> [Track] {
+        guard let lib = store?.library else { return order }
+        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: max(3, order.count / 3))
+        recommended.formUnion(recs.map { $0.id })
+        seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
+        return SmartShuffle.mixIn(order, recs)
+    }
+
+    private func showToastIfSmart() {
+        if shuffle == .smart { store?.showToast(tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια")) }
+    }
+
+    func playNext(_ ids: [String]) {
+        guard let i = index else {
+            play(ids: ids, start: 0, context: "")
+            return
+        }
+        queue.insert(contentsOf: ids, at: min(i + 1, queue.count))
+        store?.showToast(tr("Θα παίξει μετά"))
+        saveState()
+    }
+
+    func addToQueue(_ ids: [String]) {
+        guard index != nil else {
+            play(ids: ids, start: 0, context: "")
+            return
+        }
+        queue.append(contentsOf: ids)
+        store?.showToast(tr("Προστέθηκε στην ουρά"))
+        saveState()
+    }
+
+    func removeFromQueue(at offsets: IndexSet) {
+        guard let i = index else { return }
+        // offsets are in the "up next" list (after the current song)
+        let real = IndexSet(offsets.map { $0 + i + 1 })
+        queue.remove(atOffsets: real)
+        saveState()
+    }
+
+    func moveInQueue(from: IndexSet, to: Int) {
+        guard let i = index else { return }
+        queue.move(fromOffsets: IndexSet(from.map { $0 + i + 1 }), toOffset: to + i + 1)
+        saveState()
+    }
+
+    func jump(to i: Int) {
+        guard queue.indices.contains(i) else { return }
+        load(i, autoplay: true)
+    }
+
+    var upNext: [Track] {
+        guard let i = index, let lib = store?.library else { return [] }
+        return queue.dropFirst(i + 1).prefix(200).compactMap { lib.byId[$0] }
+    }
+
+    /* ---------------- transport ---------------- */
+
+    private func load(_ i: Int, autoplay: Bool, at: Double = 0) {
+        finishListen()
+        guard queue.indices.contains(i), let lib = store?.library, let t = lib.byId[queue[i]], let url = API.shared.streamURL(t) else { return }
+        index = i
+        position = at
+        duration = t.duration
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 30
+        if let o = endObserver { NotificationCenter.default.removeObserver(o) }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ended() }
+        }
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+            let failed = it.status == .failed
+            let dur = it.duration.seconds
+            Task { @MainActor in
+                guard let self else { return }
+                if dur.isFinite && dur > 0 { self.duration = dur }
+                if failed {
+                    self.store?.showToast(tr("Δεν ήταν δυνατή η αναπαραγωγή του τραγουδιού"))
+                    self.next()
+                }
+            }
+        }
+        player.replaceCurrentItem(with: item)
+        if at > 0 { player.seek(to: CMTime(seconds: at, preferredTimescale: 600)) }
+        listenTrack = t.id
+        listenStarted = Int64(Date().timeIntervalSince1970 * 1000)
+        listenedMs = 0
+        lastTick = nil
+        store?.notePlayed(t)
+        if autoplay { play() } else { updateNowPlaying() }
+        if shuffle == .smart { growSmartIfNeeded() }
+        saveState()
+    }
+
+    func play() {
+        guard player.currentItem != nil else {
+            if let i = index { load(i, autoplay: true, at: position) }
+            return
+        }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.play()
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        updateNowPlaying()
+        saveState()
+    }
+
+    func toggle() { isPlaying ? pause() : play() }
+
+    func stop() {
+        finishListen()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        queue = []
+        index = nil
+        isPlaying = false
+        updateNowPlaying()
+        UserDefaults.standard.removeObject(forKey: "queueState")
+    }
+
+    func seek(_ s: Double) {
+        position = s
+        player.seek(to: CMTime(seconds: s, preferredTimescale: 600)) { [weak self] _ in
+            Task { @MainActor in self?.updateNowPlaying() }
+        }
+        lastTick = nil
+    }
+
+    func next() {
+        guard let i = index else { return }
+        if i + 1 < queue.count {
+            load(i + 1, autoplay: true)
+        } else if repeatMode == .all, !original.isEmpty {
+            play(ids: original, start: shuffle == .off ? 0 : nil, context: contextName)
+        } else if shuffle == .smart {
+            growSmartIfNeeded(force: true)
+            if i + 1 < queue.count { load(i + 1, autoplay: true) } else { pause() }
+        } else {
+            pause()
+            seek(0)
+        }
+    }
+
+    func previous() {
+        if position > 3 {
+            seek(0)
+            return
+        }
+        guard let i = index else { return }
+        if i > 0 { load(i - 1, autoplay: true) } else { seek(0) }
+    }
+
+    private func ended() {
+        if sleepEndOfTrack {
+            sleepEndOfTrack = false
+            pause()
+            seek(0)
+            store?.showToast(tr("Χρονοδιακόπτης ύπνου: η μουσική σταμάτησε"))
+            return
+        }
+        if repeatMode == .one {
+            seek(0)
+            finishListen()
+            listenStarted = Int64(Date().timeIntervalSince1970 * 1000)
+            listenTrack = current?.id
+            play()
+            return
+        }
+        next()
+    }
+
+    func cycleShuffle() {
+        let newMode: Shuffle = shuffle == .off ? .on : (shuffle == .on ? .smart : .off)
+        shuffle = newMode
+        UserDefaults.standard.set(newMode.rawValue, forKey: "shuffle")
+        guard let i = index, let lib = store?.library, let cur = current else {
+            store?.showToast(newMode == .off ? tr("Τυχαία σειρά: ανενεργή") : (newMode == .on ? tr("Τυχαία σειρά: ενεργή") : tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια")))
+            return
+        }
+        switch newMode {
+        case .on:
+            let rest = queue.dropFirst(i + 1).filter { !recommended.contains($0) }.compactMap { lib.byId[$0] }
+            queue = Array(queue.prefix(i + 1)) + SmartShuffle.order(rest, taste, before: cur).map { $0.id }
+            store?.showToast(tr("Τυχαία σειρά: ενεργή"))
+        case .smart:
+            let rest = queue.dropFirst(i + 1).compactMap { lib.byId[$0] }
+            let base = original.compactMap { lib.byId[$0] }
+            queue = Array(queue.prefix(i + 1)) + smartMix(rest, base: base.isEmpty ? rest : base).map { $0.id }
+            store?.showToast(tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια"))
+        case .off:
+            // back to the original order, continuing after the current song
+            let pos = original.firstIndex(of: cur.id) ?? -1
+            let after = pos >= 0 ? Array(original.dropFirst(pos + 1)) : []
+            queue = Array(queue.prefix(i + 1)).filter { !recommended.contains($0) || $0 == cur.id } + after
+            index = queue.firstIndex(of: cur.id) ?? 0
+            recommended = []
+            store?.showToast(tr("Τυχαία σειρά: ανενεργή"))
+        }
+        saveState()
+    }
+
+    func cycleRepeat() {
+        repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
+        UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeat")
+    }
+
+    /// Smart Shuffle keeps going: near the end of the queue, more similar songs are added.
+    private func growSmartIfNeeded(force: Bool = false) {
+        guard let i = index, let lib = store?.library else { return }
+        guard force || queue.count - i <= 3 else { return }
+        let base = (original.isEmpty ? Array(queue.suffix(20)) : original).compactMap { lib.byId[$0] }
+        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: 10).filter { !queue.contains($0.id) }
+        guard !recs.isEmpty else { return }
+        recommended.formUnion(recs.map { $0.id })
+        seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
+        queue += recs.map { $0.id }
+    }
+
+    /* ---------------- sleep timer ---------------- */
+
+    func sleep(minutes: Int?) {
+        sleepTask?.cancel()
+        sleepEndOfTrack = false
+        sleepAt = nil
+        guard let m = minutes else { return }
+        if m == 0 {
+            sleepEndOfTrack = true
+            store?.showToast(tr("Η μουσική θα σταματήσει στο τέλος του τραγουδιού"))
+            return
+        }
+        sleepAt = Date().addingTimeInterval(Double(m) * 60)
+        store?.showToast(tr("Η μουσική θα σταματήσει σε \(m) λεπτά"))
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(m) * 60_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.pause()
+            self.sleepAt = nil
+            self.store?.showToast(tr("Χρονοδιακόπτης ύπνου: η μουσική σταμάτησε"))
+        }
+    }
+
+    /* ---------------- progress + listens ---------------- */
+
+    private func tick(_ t: Double) {
+        guard t.isFinite else { return }
+        position = t
+        if isPlaying, let last = lastTick, t > last, t - last < 2 {
+            listenedMs += Int64((t - last) * 1000)
+        }
+        lastTick = isPlaying ? t : nil
+        if Int(t) % 10 == 0 { saveState() }
+    }
+
+    private func finishListen() {
+        guard let id = listenTrack else { return }
+        listenTrack = nil
+        let l = Listen(trackId: id, listenedMs: listenedMs, startedAt: listenStarted, tzOffset: TimeZone.current.secondsFromGMT() / 60)
+        listenedMs = 0
+        store?.addListen(l)
+    }
+
+    /* ---------------- resume after the app was closed ---------------- */
+
+    private struct Saved: Codable {
+        var queue: [String]
+        var index: Int
+        var position: Double
+        var context: String
+        var original: [String]
+    }
+
+    private func saveState() {
+        guard let i = index, !queue.isEmpty else { return }
+        let s = Saved(queue: Array(queue.prefix(2000)), index: min(i, 1999), position: position, context: contextName, original: Array(original.prefix(2000)))
+        UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: "queueState")
+    }
+
+    private func restore() {
+        guard index == nil, let d = UserDefaults.standard.data(forKey: "queueState"), let s = try? JSONDecoder().decode(Saved.self, from: d), s.queue.indices.contains(s.index) else { return }
+        queue = s.queue
+        original = s.original
+        contextName = s.context
+        index = s.index
+        position = s.position
+        duration = store?.library.byId[s.queue[s.index]]?.duration ?? 0
+        updateNowPlaying()
+    }
+
+    /// Called once the library is loaded (the saved queue needs track info).
+    func libraryReady() {
+        if let t = current, duration == 0 { duration = t.duration }
+        if index != nil && player.currentItem == nil { updateNowPlaying() }
+    }
+}
