@@ -15,7 +15,18 @@ Native εφαρμογή (SwiftUI) για iOS 16 και νεότερα: iPhone 8 
 - Συγχρονισμός με τις άλλες συσκευές κάθε 20 δευτερόλεπτα. Η βιβλιοθήκη κρατιέται στη συσκευή, οπότε ανοίγει αμέσως.
 - Ελληνικά, English, Русский, Shqip (οι ίδιοι πίνακες μετάφρασης με τις άλλες εφαρμογές).
 
-Δεν έχει ακόμα: λήψεις για offline ακρόαση, equalizer, widgets στην αρχική οθόνη.
+- **Λήψεις για offline ακρόαση** (albums, playlists, Αγαπημένα, μεμονωμένα τραγούδια) με τους ίδιους κανόνες με PC / Android.
+- **Widgets**: αρχική οθόνη (μικρό, μεσαίο) και οθόνη κλειδώματος, με play / pause / επόμενο από iOS 17 και μετά. Μοιράζονται δεδομένα με την εφαρμογή μέσω App Group (`group.space.usemuse.muse`).
+- **Θέματα** (τα ίδια 12 με PC / Android, συγχρονίζονται με τον λογαριασμό), γλώσσα, ρυθμίσεις λήψεων και βιβλιοθήκης.
+- **Ενημερώσεις**: η εφαρμογή ελέγχει το `ios.json` στον server και δείχνει «Νέα έκδοση». Με την πηγή AltStore (`https://api.usemuse.space/app/download/altstore.json`) οι νέες εκδόσεις εγκαθίστανται μόνες τους.
+
+Δεν έχει ακόμα: equalizer, CarPlay.
+
+## Νέα έκδοση
+
+1. Άλλαξε το `MARKETING_VERSION` στο `project.yml` και κάνε push: το GitHub φτιάχνει το .ipa.
+2. Στο PC: `publish-ios.ps1 -Version x.y.z -Notes "..."` → φάκελος `release/ios/x.y.z` (Muse-x.y.z.ipa, Muse.ipa, ios.json, altstore.json).
+3. Ανέβασε τα τέσσερα αρχεία στο `data/updates/` του server.
 
 ## Build
 
