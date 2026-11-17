@@ -1,5 +1,6 @@
 import SwiftUI
 
+@MainActor
 private func isPlaying(_ player: Player, context: String, ids: [String]) -> Bool {
     player.isPlaying && player.contextName == context && player.current.map { ids.contains($0.id) } == true
 }

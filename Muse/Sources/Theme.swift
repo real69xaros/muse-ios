@@ -112,7 +112,7 @@ struct ChartArt: View {
         let c1 = p.colors.first.map { Color(hex: $0) } ?? Theme.accent
         let c2 = p.colors.dropFirst().first.map { Color(hex: $0) } ?? Theme.accent2
         let title = chartTitle(p)
-        let longest = max(1, title.split(separator: " ").map { $0.count }.max() ?? 1)
+        let longest: Int = max(1, title.components(separatedBy: " ").map { (w: String) -> Int in w.count }.max() ?? 1)
         let fs = min(size * 0.15, size * 0.8 / (CGFloat(longest) * 0.62))
         ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [c1, c2], startPoint: .topLeading, endPoint: .bottomTrailing)

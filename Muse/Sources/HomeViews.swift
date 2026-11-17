@@ -27,10 +27,17 @@ struct HomeView: View {
 
     private var topArtists: [Artist] {
         let plays = store.plays
-        return store.library.artists.values
-            .map { a in (a, a.tracks.reduce(0) { $0 + (plays[$1.id] ?? 0) }) }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.tracks.count > $1.0.tracks.count }
-            .prefix(12).map { $0.0 }
+        var scored: [(artist: Artist, plays: Int)] = []
+        for a in store.library.artists.values {
+            var n = 0
+            for t in a.tracks { n += plays[t.id] ?? 0 }
+            scored.append((artist: a, plays: n))
+        }
+        scored.sort { x, y in
+            if x.plays != y.plays { return x.plays > y.plays }
+            return x.artist.tracks.count > y.artist.tracks.count
+        }
+        return scored.prefix(12).map { $0.artist }
     }
 
     /// Stable "random" albums that change once a day.
