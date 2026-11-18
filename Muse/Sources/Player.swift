@@ -126,8 +126,34 @@ final class Player: ObservableObject {
         c.skipBackwardCommand.isEnabled = false
     }
 
+    private var npSent: String?
+    private var npSentAny = false
+    private var npTask: Task<Void, Never>?
+
+    /// Tells the server what is playing (downloaded songs never hit /stream). Settles for 1.5 s first,
+    /// so a song change is one request.
+    private func syncServerNowPlaying() {
+        guard store?.user != nil, store?.offline == false else {
+            npTask?.cancel()
+            npSent = nil
+            npSentAny = false
+            return
+        }
+        let want: String? = isPlaying ? current?.id : nil
+        if npSentAny && npSent == want { return }
+        npTask?.cancel()
+        npTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.npSent = want
+            self.npSentAny = true
+            do { try await API.shared.nowPlaying(want) } catch { self.npSentAny = false }
+        }
+    }
+
     /// Discord status follows the player (only with a linked account, see DiscordStatus).
     func refreshDiscord() {
+        syncServerNowPlaying()
         guard let t = current, store?.discordStatusOn == true else {
             DiscordStatus.clear()
             return
