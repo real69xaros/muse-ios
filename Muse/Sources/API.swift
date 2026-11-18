@@ -80,9 +80,12 @@ final class API {
     /// Data saver (Settings): the player asks the server for the 128 kbps version.
     var dataSaver = false
     /// `low` = 128 kbps (data saver). Downloads always use the original file.
-    func streamURL(_ t: Track, low: Bool = false) -> URL? {
-        let s = urlString(t.streamUrl ?? "/stream/\(enc(t.id))")
-        return withToken(low ? s + (s.contains("?") ? "&" : "?") + "q=low" : s)
+    /// `download` = offline download: the server counts it on its own, bigger limit.
+    func streamURL(_ t: Track, low: Bool = false, download: Bool = false) -> URL? {
+        var s = urlString(t.streamUrl ?? "/stream/\(enc(t.id))")
+        if low { s += (s.contains("?") ? "&" : "?") + "q=low" }
+        if download { s += (s.contains("?") ? "&" : "?") + "dl=1" }
+        return withToken(s)
     }
 
     func coverURL(_ path: String?, size: Int) -> URL? {

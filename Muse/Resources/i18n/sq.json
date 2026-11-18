@@ -1,7 +1,9 @@
 {
  " · Λήψη {}/{}…": " · Shkarkimi {}/{}…",
+ " · Παύση λόγω ορίου, συνεχίζει αυτόματα": " · Në pauzë (kufi), vazhdon vetë",
  " · τυχαία σειρά": " · rastësisht",
  " • Λήψη {}/{}…": " • Shkarkimi {}/{}…",
+ " • Παύση λόγω ορίου, συνεχίζει αυτόματα": " • Në pauzë (kufi), vazhdon vetë",
  ", κυρίως {}": ", kryesisht {}",
  ". Κυκλοφορίες από {} έως {}": ". Publikime nga {} deri në {}",
  "1 ώρα": "1 orë",
@@ -458,6 +460,7 @@
  "Πλήρης οθόνη / έξοδος": "Ekran i plotë / dalje",
  "Πληροφορίες": "Informacione",
  "Πνευματικά δικαιώματα": "Të drejtat e autorit",
+ "Πολλές λήψεις μαζί: συνεχίζει αυτόματα σε λίγα λεπτά.": "Shumë shkarkime njëherësh: vazhdon vetë pas pak minutash.",
  "Πολλές προσπάθειες. Δοκίμασε ξανά σε ένα λεπτό.": "Shumë përpjekje. Provo përsëri pas një minute.",
  "Πρέπει να αποδεχτείς τους όρους": "Duhet të pranosh kushtet",
  "Προβολή": "Shiko",

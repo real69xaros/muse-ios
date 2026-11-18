@@ -1,7 +1,9 @@
 {
  " · Λήψη {}/{}…": " · Downloading {}/{}…",
+ " · Παύση λόγω ορίου, συνεχίζει αυτόματα": " · Paused (limit), continues by itself",
  " · τυχαία σειρά": " · shuffle",
  " • Λήψη {}/{}…": " • Downloading {}/{}…",
+ " • Παύση λόγω ορίου, συνεχίζει αυτόματα": " • Paused (limit), continues by itself",
  ", κυρίως {}": ", mostly {}",
  ". Κυκλοφορίες από {} έως {}": ". Releases from {} to {}",
  "1 ώρα": "1 hour",
@@ -458,6 +460,7 @@
  "Πλήρης οθόνη / έξοδος": "Fullscreen / exit",
  "Πληροφορίες": "Info",
  "Πνευματικά δικαιώματα": "Copyright",
+ "Πολλές λήψεις μαζί: συνεχίζει αυτόματα σε λίγα λεπτά.": "Lots of downloads at once: continues by itself in a few minutes.",
  "Πολλές προσπάθειες. Δοκίμασε ξανά σε ένα λεπτό.": "Too many attempts. Try again in a minute.",
  "Πρέπει να αποδεχτείς τους όρους": "You must accept the terms",
  "Προβολή": "View",

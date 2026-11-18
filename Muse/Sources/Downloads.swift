@@ -36,6 +36,8 @@ final class Downloads: NSObject, ObservableObject {
     private var running: [Int: String] = [:]
     private var failures: [String: Int] = [:]
     private let workers = 2
+    /// Paused until then because the server's download limit was reached (HTTP 429); resumes by itself.
+    @Published private(set) var pausedUntil: Date?
 
     override init() {
         var d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
@@ -57,7 +59,8 @@ final class Downloads: NSObject, ObservableObject {
     var progressText: String? {
         guard busy else { return nil }
         let left = queue.count + active.count
-        return tr("Λήψη \(max(0, batch - left) + 1)/\(batch)…")
+        let text = tr("Λήψη \(max(0, batch - left) + 1)/\(batch)…")
+        return pausedUntil != nil ? text + tr(" · Παύση λόγω ορίου, συνεχίζει αυτόματα") : text
     }
 
     func localURL(_ id: String) -> URL? {
@@ -140,9 +143,11 @@ final class Downloads: NSObject, ObservableObject {
     /* ---------------- downloading ---------------- */
 
     private func pump() {
+        if let p = pausedUntil, p > Date() { return }
+        pausedUntil = nil
         while running.count < workers, !queue.isEmpty {
             let id = queue.removeFirst()
-            guard let t = tracks[id], let url = API.shared.streamURL(t) else { continue }
+            guard let t = tracks[id], let url = API.shared.streamURL(t, download: true) else { continue }
             let task = session.downloadTask(with: url)
             running[task.taskIdentifier] = id
             active[id] = 0
@@ -154,6 +159,20 @@ final class Downloads: NSObject, ObservableObject {
         guard let id = running.removeValue(forKey: taskId) else { return }
         active[id] = nil
         defer { pump() }
+        if let http = response as? HTTPURLResponse, http.statusCode == 429 {
+            // the server's song limit: wait as long as it says, then carry on (not a failure)
+            if let file { try? FileManager.default.removeItem(at: file) }
+            queue.insert(id, at: 0)
+            let secs = min(max(Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 120, 30), 6 * 3600)
+            if pausedUntil == nil {
+                pausedUntil = Date().addingTimeInterval(secs)
+                DispatchQueue.main.asyncAfter(deadline: .now() + secs) { [weak self] in
+                    self?.pausedUntil = nil
+                    self?.pump()
+                }
+            }
+            return
+        }
         guard let file, let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             failures[id, default: 0] += 1
             return
