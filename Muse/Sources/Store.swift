@@ -29,6 +29,45 @@ final class Store: ObservableObject {
         didSet { API.shared.dataSaver = dataSaver }
     }
 
+    /// Discord account linked for status: nil = unknown, "" = not linked, else the Discord username ("-" if none).
+    @Published var discordLinked: String? = nil
+    @Published var discordLinking = false
+
+    func refreshDiscordLink() async {
+        guard user != nil, !offline, let o = try? await api.discordStatus() else { return }
+        discordLinked = (o["status"] as? Bool) == true ? ((o["username"] as? String) ?? "-") : ""
+    }
+
+    /// "Link Discord account": the browser opens, then we wait for the answer (up to 5 minutes).
+    func linkDiscord(open: @escaping (URL) -> Void) {
+        guard !offline else { showToast(tr("Δεν γίνεται σε offline mode. Θα είναι διαθέσιμο μόλις συνδεθείς ξανά.")); return }
+        Task {
+            let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            guard let url = try? await api.discordLink(id) else { showToast(tr("Η σύνδεση με Discord δεν ολοκληρώθηκε. Δοκίμασε ξανά.")); return }
+            discordLinking = true
+            defer { discordLinking = false }
+            open(url)
+            for _ in 0..<150 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let r = try? await api.discordLinkPoll(id) else { continue }
+                if (r["linked"] as? Bool) == true {
+                    discordLinked = (r["username"] as? String) ?? "-"
+                    showToast(tr("Ο λογαριασμός Discord συνδέθηκε. Το status σου φαίνεται και με κλειστό το Discord."))
+                } else {
+                    showToast(tr("Η σύνδεση με Discord δεν ολοκληρώθηκε. Δοκίμασε ξανά."))
+                }
+                return
+            }
+        }
+    }
+
+    func unlinkDiscord() {
+        discordLinked = ""
+        Task {
+            if (try? await api.discordUnlink()) != nil { showToast(tr("Ο λογαριασμός Discord αποσυνδέθηκε")) }
+        }
+    }
+
     func setDataSaver(_ on: Bool) {
         dataSaver = on
         defaults.set(on, forKey: "data_saver")

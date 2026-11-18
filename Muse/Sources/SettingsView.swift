@@ -31,6 +31,29 @@ struct SettingsView: View {
                 }
             }
 
+            // ---------- Discord (status shown from PC / Android, also with Discord closed) ----------
+            Section {
+                switch store.discordLinked {
+                case nil:
+                    Text(tr("Έλεγχος…")).foregroundColor(Theme.muted)
+                case .some(let name) where !name.isEmpty:
+                    Text(name == "-" ? tr("Συνδεδεμένος. Το status σου φαίνεται και με κλειστό το Discord, σε όλες τις συσκευές.") : tr("Συνδεδεμένος ως \(name). Το status σου φαίνεται και με κλειστό το Discord, σε όλες τις συσκευές."))
+                        .font(.subheadline)
+                    Button(tr("Αποσύνδεση"), role: .destructive) { store.unlinkDiscord() }
+                default:
+                    if store.discordLinking {
+                        Text(tr("Ολοκλήρωσε τη σύνδεση στον browser που άνοιξε…")).foregroundColor(Theme.muted)
+                    } else {
+                        Button { store.linkDiscord { openURL($0) } } label: { Label(tr("Σύνδεση λογαριασμού Discord"), systemImage: "link") }
+                    }
+                }
+            } header: {
+                Text("Discord")
+            } footer: {
+                Text(tr("Σύνδεσε τον λογαριασμό σου στο Discord για να φαίνεται τι ακούς και με κλειστό το Discord, από υπολογιστή και κινητό."))
+            }
+            .task { await store.refreshDiscordLink() }
+
             // ---------- updates ----------
             Section(tr("Ενημερώσεις")) {
                 if let u = store.update {

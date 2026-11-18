@@ -192,6 +192,23 @@ final class API {
     }
 
     /// nil while the user is still in the browser (HTTP 202).
+    /* ---- Discord account linked for status (shown from PC / Android, also with Discord closed) ---- */
+    func discordStatus() async throws -> [String: Any] {
+        let (_, data, _) = try await call("GET", "/me/discord")
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+    func discordLink(_ loginId: String) async throws -> URL? {
+        let (_, data, _) = try await call("POST", "/me/discord/link", json: ["login_id": loginId])
+        return ((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["url"] as? String).flatMap(URL.init(string:))
+    }
+    /// nil while the user is still in the browser
+    func discordLinkPoll(_ loginId: String) async throws -> [String: Any]? {
+        let (code, data, _) = try await call("GET", "/auth/oauth/poll?login_id=\(enc(loginId))")
+        if code == 202 || data.isEmpty { return nil }
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+    func discordUnlink() async throws { try await call("DELETE", "/me/discord") }
+
     func oauthPoll(_ loginId: String) async throws -> Auth? {
         let (code, data, _) = try await call("GET", "/auth/oauth/poll?login_id=\(enc(loginId))")
         if code == 202 || data.isEmpty { return nil }
