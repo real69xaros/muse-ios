@@ -109,6 +109,18 @@ struct SettingsView: View {
                 if let p = dl.progressText {
                     Text(p).font(.subheadline).foregroundColor(Theme.accent2)
                 }
+                Toggle(isOn: Binding(get: { store.offlineForced }, set: { store.setOfflineForced($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Offline mode")
+                        Text(tr("Παίζουν μόνο τα κατεβασμένα τραγούδια, χωρίς καμία σύνδεση, μέχρι να το κλείσεις (και μετά από επανεκκίνηση).")).font(.footnote).foregroundColor(Theme.muted)
+                    }
+                }
+                Toggle(isOn: Binding(get: { store.dataSaver }, set: { store.setDataSaver($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("Εξοικονόμηση δεδομένων"))
+                        Text(tr("Τα τραγούδια που δεν έχεις κατεβάσει παίζουν σε 128 kbps αντί για την αρχική ποιότητα: περίπου 1 MB ανά λεπτό. Τα κατεβασμένα παίζουν πάντα από τη συσκευή.")).font(.footnote).foregroundColor(Theme.muted)
+                    }
+                }
                 Text(tr("Κατέβασε albums, playlists ή τα Αγαπημένα με το ⬇. Τα τραγούδια μένουν στον ιδιωτικό χώρο της εφαρμογής και παίζουν και χωρίς internet.")).font(.footnote).foregroundColor(Theme.muted)
                 if dl.count > 0 || dl.busy {
                     Button(tr("Διαγραφή όλων"), role: .destructive) { confirmClear = true }

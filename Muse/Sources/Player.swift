@@ -172,6 +172,17 @@ final class Player: ObservableObject {
 
     /// Plays `ids` starting at `start` (nil = from a random song when shuffle is on).
     func play(ids: [String], start: Int? = 0, context: String) {
+        var ids = ids, start = start
+        // offline: only downloaded songs can play
+        if store?.offline == true {
+            let firstId = start.flatMap { ids.indices.contains($0) ? ids[$0] : nil }
+            ids = ids.filter { Downloads.shared.has($0) }
+            if let f = firstId { start = ids.firstIndex(of: f) }
+            if ids.isEmpty || (firstId != nil && start == nil) {
+                store?.showToast(tr("Είσαι offline: αυτό το τραγούδι δεν έχει κατέβει."))
+                return
+            }
+        }
         guard let lib = store?.library, !ids.isEmpty else { return }
         let first = start.flatMap { ids.indices.contains($0) ? ids[$0] : nil }
         contextName = context
@@ -259,7 +270,7 @@ final class Player: ObservableObject {
         finishListen()
         guard queue.indices.contains(i), let lib = store?.library, let t = lib.byId[queue[i]] else { return }
         // downloaded songs play from the phone (offline, no data); everything else streams
-        guard let url = Downloads.shared.localURL(t.id) ?? API.shared.streamURL(t) else { return }
+        guard let url = Downloads.shared.localURL(t.id) ?? API.shared.streamURL(t, low: API.shared.dataSaver) else { return }
         index = i
         position = at
         duration = t.duration

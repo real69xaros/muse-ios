@@ -77,7 +77,13 @@ final class API {
         return URL(string: s + (s.contains("?") ? "&" : "?") + "token=" + enc(t))
     }
 
-    func streamURL(_ t: Track) -> URL? { withToken(urlString(t.streamUrl ?? "/stream/\(enc(t.id))")) }
+    /// Data saver (Settings): the player asks the server for the 128 kbps version.
+    var dataSaver = false
+    /// `low` = 128 kbps (data saver). Downloads always use the original file.
+    func streamURL(_ t: Track, low: Bool = false) -> URL? {
+        let s = urlString(t.streamUrl ?? "/stream/\(enc(t.id))")
+        return withToken(low ? s + (s.contains("?") ? "&" : "?") + "q=low" : s)
+    }
 
     func coverURL(_ path: String?, size: Int) -> URL? {
         guard let path, !path.isEmpty else { return nil }

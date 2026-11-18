@@ -22,6 +22,30 @@ final class Store: ObservableObject {
     @Published var avatarUrl: String?
     @Published var loadingLibrary = false
     @Published var offline = false
+    /// Offline mode switched on by hand: only downloads play, nothing goes to the server.
+    @Published var offlineForced = UserDefaults.standard.bool(forKey: "offline_forced")
+    /// Data saver: streams in 128 kbps; downloads stay in full quality.
+    @Published var dataSaver = UserDefaults.standard.bool(forKey: "data_saver") {
+        didSet { API.shared.dataSaver = dataSaver }
+    }
+
+    func setDataSaver(_ on: Bool) {
+        dataSaver = on
+        defaults.set(on, forKey: "data_saver")
+        showToast(on ? tr("Εξοικονόμηση δεδομένων: ενεργή. Τα τραγούδια παίζουν σε 128 kbps (από το επόμενο τραγούδι)") : tr("Εξοικονόμηση δεδομένων: ανενεργή. Τα τραγούδια παίζουν στην αρχική ποιότητα"))
+    }
+
+    func setOfflineForced(_ on: Bool) {
+        offlineForced = on
+        defaults.set(on, forKey: "offline_forced")
+        if on {
+            offline = true
+            showToast(Downloads.shared.count == 0 ? tr("Offline mode: δεν έχεις κατεβάσει ακόμα τραγούδια") : tr("Offline mode: παίζουν μόνο τα κατεβασμένα τραγούδια"))
+        } else {
+            showToast(tr("Σύνδεση…"))
+            Task { await loadLibrary(); startSync() }
+        }
+    }
     @Published var toast: String?
     @Published var recentAlbums: [String] = []
     @Published var recentTracks: [String] = []
@@ -54,6 +78,7 @@ final class Store: ObservableObject {
     /* ---------------- session ---------------- */
 
     func boot() async {
+        API.shared.dataSaver = dataSaver
         guard api.token != nil else {
             phase = .signedOut
             return
@@ -65,6 +90,11 @@ final class Store: ObservableObject {
             apply(cached.state)
             library = Library(cached.tracks)
             phase = .signedIn
+            if offlineForced {
+                offline = true
+                startSync()
+                return
+            }
         }
         do {
             let me = try await api.me()
@@ -173,7 +203,7 @@ final class Store: ObservableObject {
     }
 
     func syncNow() async {
-        guard user != nil, !loadingLibrary else { return }
+        guard user != nil, !loadingLibrary, !offlineForced else { return }
         let started = Date()
         do {
             guard let res = try await api.state(etag: etag) else {
