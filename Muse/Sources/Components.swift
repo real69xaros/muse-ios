@@ -8,6 +8,7 @@ enum Route: Hashable {
     case genre(String, String)
     case settings
     case downloads
+    case importPlaylist
 }
 
 enum Tab: Hashable { case home, search, library }
@@ -21,6 +22,15 @@ final class Router: ObservableObject {
     @Published var library: [Route] = []
     /// Songs waiting for "Add to playlist".
     @Published var addToPlaylist: [String]?
+
+    /// Replaces the screen on top (e.g. Import → the playlist it made).
+    func replaceTop(_ r: Route) {
+        switch tab {
+        case .home: if !home.isEmpty { home.removeLast() }; home.append(r)
+        case .search: if !search.isEmpty { search.removeLast() }; search.append(r)
+        case .library: if !library.isEmpty { library.removeLast() }; library.append(r)
+        }
+    }
 
     func go(_ r: Route) {
         switch tab {
@@ -42,6 +52,7 @@ struct RouteView: View {
         case .genre(let k, let name): GenreView(key: k, name: name)
         case .settings: SettingsView()
         case .downloads: DownloadsView()
+        case .importPlaylist: ImportView()
         }
     }
 }

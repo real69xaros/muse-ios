@@ -398,6 +398,10 @@ struct LibraryView: View {
         .navigationTitle(tr("Η βιβλιοθήκη σου"))
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
+                Button { router.library.append(.importPlaylist) } label: { Image(systemName: "square.and.arrow.down") }
+                    .accessibilityLabel(tr("Εισαγωγή playlist"))
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button { creating = true } label: { Image(systemName: "plus") }
             }
         }
