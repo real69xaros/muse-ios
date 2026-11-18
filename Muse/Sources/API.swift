@@ -208,6 +208,15 @@ final class API {
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
     func discordUnlink() async throws { try await call("DELETE", "/me/discord") }
+    /// (appId, accessToken) for the SDK; throws (404) when not linked.
+    func discordToken() async throws -> (UInt64, String) {
+        let (_, data, _) = try await call("GET", "/me/discord/token")
+        let o = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard let tok = o["accessToken"] as? String, let app = (o["appId"] as? String).flatMap(UInt64.init) ?? (o["appId"] as? NSNumber)?.uint64Value else {
+            throw APIError(code: 0, message: "no token")
+        }
+        return (app, tok)
+    }
 
     func oauthPoll(_ loginId: String) async throws -> Auth? {
         let (code, data, _) = try await call("GET", "/auth/oauth/poll?login_id=\(enc(loginId))")

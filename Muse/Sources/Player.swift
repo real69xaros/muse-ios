@@ -75,6 +75,7 @@ final class Player: ObservableObject {
 
     func attach(_ store: Store) {
         self.store = store
+        store.player = self
         restore()
     }
 
@@ -125,8 +126,18 @@ final class Player: ObservableObject {
         c.skipBackwardCommand.isEnabled = false
     }
 
+    /// Discord status follows the player (only with a linked account, see DiscordStatus).
+    func refreshDiscord() {
+        guard let t = current, store?.discordStatusOn == true else {
+            DiscordStatus.clear()
+            return
+        }
+        DiscordStatus.show(t, playing: isPlaying, position: position, duration: duration > 0 ? duration : t.duration)
+    }
+
     private func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
+        refreshDiscord()
         guard let t = current else {
             center.nowPlayingInfo = nil
             center.playbackState = .stopped

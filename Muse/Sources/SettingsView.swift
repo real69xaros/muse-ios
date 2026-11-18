@@ -37,6 +37,7 @@ struct SettingsView: View {
                 case nil:
                     Text(tr("Έλεγχος…")).foregroundColor(Theme.muted)
                 case .some(let name) where !name.isEmpty:
+                    Toggle(tr("Δείξε στο Discord τι ακούω"), isOn: Binding(get: { store.discordStatusOn }, set: { store.setDiscordStatus($0) }))
                     Text(name == "-" ? tr("Συνδεδεμένος. Το status σου φαίνεται και με κλειστό το Discord, σε όλες τις συσκευές.") : tr("Συνδεδεμένος ως \(name). Το status σου φαίνεται και με κλειστό το Discord, σε όλες τις συσκευές."))
                         .font(.subheadline)
                     Button(tr("Αποσύνδεση"), role: .destructive) { store.unlinkDiscord() }

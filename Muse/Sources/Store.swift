@@ -33,9 +33,44 @@ final class Store: ObservableObject {
     @Published var discordLinked: String? = nil
     @Published var discordLinking = false
 
+    /// The app's player (set by Player.attach), for the Discord status.
+    weak var player: Player?
+
+    /// Discord status from the iPhone (needs a linked Discord account).
+    @Published var discordStatusOn = UserDefaults.standard.object(forKey: "discord_status") as? Bool ?? true
+    private var discordTask: Task<Void, Never>?
+
     func refreshDiscordLink() async {
         guard user != nil, !offline, let o = try? await api.discordStatus() else { return }
-        discordLinked = (o["status"] as? Bool) == true ? ((o["username"] as? String) ?? "-") : ""
+        let on = (o["status"] as? Bool) == true
+        discordLinked = on ? ((o["username"] as? String) ?? "-") : ""
+        if on && discordStatusOn { startDiscordToken() }
+    }
+
+    /// Token for the SDK, asked again every 12 h (the server refreshes it with Discord).
+    func startDiscordToken() {
+        discordTask?.cancel()
+        discordTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if let (app, tok) = try? await self.api.discordToken() {
+                    DiscordStatus.setToken(appId: app, token: tok)
+                    self.player?.refreshDiscord()
+                }
+                try? await Task.sleep(nanoseconds: 12 * 3600 * 1_000_000_000)
+            }
+        }
+    }
+
+    func setDiscordStatus(_ on: Bool) {
+        discordStatusOn = on
+        defaults.set(on, forKey: "discord_status")
+        if on {
+            if let l = discordLinked, !l.isEmpty { startDiscordToken() }
+        } else {
+            discordTask?.cancel()
+            DiscordStatus.clear()
+        }
     }
 
     /// "Link Discord account": the browser opens, then we wait for the answer (up to 5 minutes).
@@ -52,6 +87,7 @@ final class Store: ObservableObject {
                 guard let r = try? await api.discordLinkPoll(id) else { continue }
                 if (r["linked"] as? Bool) == true {
                     discordLinked = (r["username"] as? String) ?? "-"
+                    if discordStatusOn { startDiscordToken() }
                     showToast(tr("Ο λογαριασμός Discord συνδέθηκε. Το status σου φαίνεται και με κλειστό το Discord."))
                 } else {
                     showToast(tr("Η σύνδεση με Discord δεν ολοκληρώθηκε. Δοκίμασε ξανά."))
@@ -62,6 +98,8 @@ final class Store: ObservableObject {
     }
 
     func unlinkDiscord() {
+        discordTask?.cancel()
+        DiscordStatus.clear()
         discordLinked = ""
         Task {
             if (try? await api.discordUnlink()) != nil { showToast(tr("Ο λογαριασμός Discord αποσυνδέθηκε")) }
@@ -170,6 +208,9 @@ final class Store: ObservableObject {
 
     private func signOutLocal() {
         syncTask?.cancel()
+        discordTask?.cancel()
+        DiscordStatus.clear()
+        discordLinked = nil
         api.token = nil
         user = nil
         library = .empty
