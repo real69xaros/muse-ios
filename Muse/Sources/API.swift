@@ -209,7 +209,7 @@ final class API {
     }
     func discordUnlink() async throws { try await call("DELETE", "/me/discord") }
     /// Live "what's playing" for the admin panel; nil = paused / stopped.
-    func nowPlaying(_ trackId: String?) async throws { try await call("POST", "/me/now-playing", json: ["trackId": trackId ?? NSNull()]) }
+    func nowPlaying(_ trackId: String?) async throws { try await call("POST", "/me/now-playing", json: ["trackId": trackId.map { $0 as Any } ?? NSNull()] as [String: Any]) }
     /// (appId, accessToken) for the SDK; throws (404) when not linked.
     func discordToken() async throws -> (UInt64, String) {
         let (_, data, _) = try await call("GET", "/me/discord/token")
