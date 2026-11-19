@@ -96,6 +96,7 @@ final class Downloads: NSObject, ObservableObject {
         if key.hasPrefix("pl:") { return store.playlist(String(key.dropFirst(3)))?.trackIds ?? [] }
         if key.hasPrefix("al:") { return store.library.albums[String(key.dropFirst(3))]?.tracks.map { $0.id } ?? [] }
         if key.hasPrefix("tr:") { return [String(key.dropFirst(3))] }
+        if key.hasPrefix("ar:") { return store.library.artists[String(key.dropFirst(3))]?.tracks.map { $0.id } ?? [] }
         return []
     }
 
@@ -277,7 +278,8 @@ struct DownloadButton: View {
     let key: String
 
     var body: some View {
-        let ids = dl.ids(key, store)
+        // only songs that exist (a like of a song no longer in the library can never download)
+        let ids = dl.ids(key, store).filter { store.library.byId[$0] != nil || dl.has($0) }
         let total = ids.count
         let have = ids.filter { dl.has($0) }.count
         Button { dl.toggle(key, store) } label: {

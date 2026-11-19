@@ -69,6 +69,7 @@ struct AlbumView: View {
 struct ArtistView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
+    @EnvironmentObject var router: Router
     let key: String
     @State private var color = Theme.card2
     @State private var showAllPopular = false
@@ -95,7 +96,7 @@ struct ArtistView: View {
                         shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ar.name, ids: ids),
                         onShuffle: { player.cycleShuffle() },
                         onPlay: { isPlaying(player, context: ar.name, ids: ids) ? player.pause() : player.play(ids: popular.map { $0.id }, start: player.shuffle == .off ? 0 : nil, context: ar.name) },
-                        extra: AnyView(
+                        extra: AnyView(HStack(spacing: 16) {
                             Button { store.toggleFollow(ar.name) } label: {
                                 let on = store.isFollowed(ar.name)
                                 Text(on ? tr("Ακολουθείς") : tr("Ακολούθησε"))
@@ -106,7 +107,20 @@ struct ArtistView: View {
                                     .overlay(Capsule().stroke(on ? Theme.accent2 : Color.white.opacity(0.6), lineWidth: 1.2))
                             }
                             .buttonStyle(.plain)
-                        )
+                            // all of the artist's songs offline (new songs download by themselves)
+                            DownloadButton(key: "ar:" + ar.key)
+                            Menu {
+                                Button {
+                                    var seen = Set<String>()
+                                    let all = ids.filter { seen.insert($0).inserted }
+                                    router.go(.playlist(store.createPlaylist(ar.name, ids: all)))
+                                } label: { Label(tr("Playlist με όλα"), systemImage: "music.note.list") }
+                                Button { player.addToQueue(ids) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
+                                Button { router.addToPlaylist = ids } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
+                            } label: {
+                                Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
+                            }
+                        })
                     )
 
                     SectionTitle(title: tr("Δημοφιλή"))

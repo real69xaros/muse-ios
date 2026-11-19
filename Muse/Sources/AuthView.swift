@@ -29,9 +29,8 @@ struct AuthView: View {
 
                 VStack(spacing: 12) {
                     if signup {
-                        field(tr("Όνομα"), $name)
-                        field("Email", $email, keyboard: .emailAddress)
-                        secure(tr("Κωδικός"), $password)
+                        // new accounts only through Google / Discord (email sign-up is closed on the server)
+                        Text(tr("Η εγγραφή γίνεται με Google ή Discord.")).font(.subheadline).foregroundColor(Theme.muted).multilineTextAlignment(.center)
                         field(tr("Κωδικός πρόσκλησης (αν έχεις)"), $invite)
                     } else {
                         field(tr("Email ή όνομα χρήστη"), $login, keyboard: .emailAddress)
@@ -46,21 +45,23 @@ struct AuthView: View {
                     Text(info).font(.subheadline).foregroundColor(Theme.muted).multilineTextAlignment(.center)
                 }
 
-                Button(action: submit) {
-                    ZStack {
-                        if busy { ProgressView().tint(.white) } else { Text(signup ? tr("Εγγραφή") : tr("Σύνδεση")).font(.headline) }
+                if !signup {
+                    Button(action: submit) {
+                        ZStack {
+                            if busy { ProgressView().tint(.white) } else { Text(tr("Σύνδεση")).font(.headline) }
+                        }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .background(Capsule().fill(Theme.gradient))
                     }
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(Capsule().fill(Theme.gradient))
-                }
-                .disabled(busy)
+                    .disabled(busy)
 
-                HStack {
-                    Rectangle().fill(Theme.card2).frame(height: 1)
-                    Text(tr("ή")).font(.caption).foregroundColor(Theme.muted)
-                    Rectangle().fill(Theme.card2).frame(height: 1)
+                    HStack {
+                        Rectangle().fill(Theme.card2).frame(height: 1)
+                        Text(tr("ή")).font(.caption).foregroundColor(Theme.muted)
+                        Rectangle().fill(Theme.card2).frame(height: 1)
+                    }
                 }
 
                 oauthButton("Google", provider: "google", icon: "g.circle.fill")
