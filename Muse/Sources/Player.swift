@@ -61,7 +61,8 @@ final class Player: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.loading = status == .waitingToPlayAtSpecifiedRate
-                let playing = status == .playing
+                // still loading after Play is "playing" for the UI (no paused icon while it buffers)
+                let playing = status != .paused
                 if playing != self.isPlaying {
                     self.isPlaying = playing
                     self.updateNowPlaying()
@@ -140,6 +141,8 @@ final class Player: ObservableObject {
             return
         }
         let want: String? = isPlaying ? current?.id : nil
+        // the next song (unless downloaded): the server gets it ready while this one plays
+        let next = upNext.first.map(\.id).flatMap { Downloads.shared.has($0) ? nil : $0 }
         if npSentAny && npSent == want { return }
         npTask?.cancel()
         npTask = Task { [weak self] in
@@ -147,7 +150,7 @@ final class Player: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             self.npSent = want
             self.npSentAny = true
-            do { try await API.shared.nowPlaying(want) } catch { self.npSentAny = false }
+            do { try await API.shared.nowPlaying(want, next: want == nil ? nil : next) } catch { self.npSentAny = false }
         }
     }
 
