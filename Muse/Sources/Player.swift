@@ -250,7 +250,7 @@ final class Player: ObservableObject {
 
     private func smartMix(_ order: [Track], base: [Track]) -> [Track] {
         guard let lib = store?.library else { return order }
-        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: max(3, order.count / 3))
+        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: SmartShuffle.smartCount(order.count))
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
         return SmartShuffle.mixIn(order, recs)
@@ -308,7 +308,12 @@ final class Player: ObservableObject {
 
     private func load(_ i: Int, autoplay: Bool, at: Double = 0) {
         finishListen()
-        guard queue.indices.contains(i), let lib = store?.library, let t = lib.byId[queue[i]] else { return }
+        guard queue.indices.contains(i), let lib = store?.library else { return }
+        // a queued song that is no longer in the library: skip to the next one instead of stopping
+        guard let t = lib.byId[queue[i]] else {
+            if let j = queue.indices.first(where: { $0 > i && lib.byId[queue[$0]] != nil }) { load(j, autoplay: autoplay) } else { pause() }
+            return
+        }
         // downloaded songs play from the phone (offline, no data); everything else streams
         guard let url = Downloads.shared.localURL(t.id) ?? API.shared.streamURL(t, low: API.shared.dataSaver) else { return }
         index = i
@@ -466,6 +471,12 @@ final class Player: ObservableObject {
         guard let i = index, let lib = store?.library else { return }
         guard force || queue.count - i <= 3 else { return }
         let base = (original.isEmpty ? Array(queue.suffix(20)) : original).compactMap { lib.byId[$0] }
+        if !original.isEmpty {
+            // a new round: the list again in a new order, with new similar songs mixed in
+            let round = smartMix(SmartShuffle.order(base, taste, before: current), base: base)
+            queue += round.map { $0.id }
+            return
+        }
         let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: 10).filter { !queue.contains($0.id) }
         guard !recs.isEmpty else { return }
         recommended.formUnion(recs.map { $0.id })

@@ -96,13 +96,28 @@ enum SmartShuffle {
             for w in genreWords(t) { words[w, default: 0] += 1 }
         }
         let count = Double(base.count)
+        // every artist name of the list (features too), and the artists they make songs with
+        var names: [String: Double] = [:]
+        for t in base {
+            for n in Set(t.artists.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }) where !n.isEmpty { names[n, default: 0] += 1 }
+        }
+        var related: [String: Double] = [:]
+        for t in lib.tracks {
+            let ns = Set(t.artists.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+            guard ns.count >= 2 else { continue }
+            let share = ns.map { names[$0] ?? 0 }.max() ?? 0
+            if share > 0 { for n in ns where names[n] == nil { related[n] = max(related[n] ?? 0, share) } }
+        }
         var scored: [(Double, Track)] = []
         for t in lib.tracks where !inSet.contains(t.id) {
-            let a = (artists[artistOf(t)] ?? 0) / count
+            let ns = t.artists.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            let a = max(artists[artistOf(t)] ?? 0, ns.map { names[$0] ?? 0 }.max() ?? 0) / count
+            let rel = (ns.map { related[$0] ?? 0 }.max() ?? 0) / count
             let g = genresOf(t).map { (genres[$0] ?? 0) / count }.max() ?? 0
             // "Electro House" ~ "House": half a genre match
             let gw = (genreWords(t).map { (words[$0] ?? 0) / count }.max() ?? 0) * 0.5
-            let s = 3 * a + 1.5 * max(g, gw)
+            // a little of every kind of match, so it isn't always the same artist again
+            let s = 3 * a.squareRoot() + 2 * rel.squareRoot() + 1.5 * max(g, gw).squareRoot()
             if s > 0 {
                 let w = s * weight(t.id, taste) * (taste.seenRecs.contains(t.id) ? 0.15 : 1.0)
                 scored.append((draw(w), t))
@@ -135,18 +150,25 @@ enum SmartShuffle {
         return out.shuffled()
     }
 
+    /// How many new songs to mix into a list: one for one in short lists, else one for every two.
+    static func smartCount(_ len: Int) -> Int { min(len <= 12 ? max(len, 4) : (len + 1) / 2, 80) }
+
+    /// Spreads the recommendations evenly through the list (the first after song 1 or 2).
     static func mixIn(_ rest: [Track], _ recs: [Track]) -> [Track] {
+        guard !recs.isEmpty else { return rest }
+        let n = rest.count, k = recs.count
         var it = recs.makeIterator()
         var out: [Track] = []
+        var placed = 0
         for (i, t) in rest.enumerated() {
             out.append(t)
-            if i % 3 == 2, let r = it.next() { out.append(r) }
-        }
-        if rest.count < 3 {
-            for _ in 0..<3 {
+            while placed < k && (placed + 1) * n <= (i + 1) * k {
                 if let r = it.next() { out.append(r) }
+                placed += 1
+                if n >= k { break }
             }
         }
+        while let r = it.next() { out.append(r) }
         return out
     }
 }
