@@ -50,6 +50,8 @@ void applyPresence(discordpp::Client& client, const std::optional<Song>& s) {
         return;
     }
     discordpp::Activity a;
+    // without a name Discord shows "Listening to game" (it defaults to "the current game")
+    a.SetName("Muse");
     a.SetType(discordpp::ActivityTypes::Listening);
     a.SetStatusDisplayType(discordpp::StatusDisplayTypes::Details);
     a.SetDetails(fit(s->title));
