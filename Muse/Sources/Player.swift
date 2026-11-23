@@ -4,6 +4,13 @@ import MediaPlayer
 import SwiftUI
 import UIKit
 
+/// The playback position on its own: it changes every tick, so only the views that show it
+/// (progress bars, time labels, synced lyrics) observe this, not every screen that observes Player.
+/// Only touched on the main thread (by Player and views).
+final class PlaybackClock: ObservableObject {
+    @Published var position: Double = 0
+}
+
 /// Playback. iOS shows the system media player everywhere from this one source of truth:
 /// lock screen, Control Center, Dynamic Island, StandBy, AirPlay, headphones / car buttons
 /// (MPNowPlayingInfoCenter + MPRemoteCommandCenter, with an active .playback audio session).
@@ -16,7 +23,12 @@ final class Player: ObservableObject {
     @Published private(set) var index: Int?
     @Published private(set) var isPlaying = false
     @Published private(set) var loading = false
-    @Published var position: Double = 0
+    /// Position updates go to `clock` (not published here), so lists and screens don't re-render every tick.
+    let clock = PlaybackClock()
+    var position: Double {
+        get { clock.position }
+        set { if clock.position != newValue { clock.position = newValue } }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var shuffle: Shuffle = .off
     @Published private(set) var repeatMode: Repeat = .off
@@ -60,7 +72,9 @@ final class Player: ObservableObject {
             let status = p.timeControlStatus
             Task { @MainActor in
                 guard let self else { return }
-                self.loading = status == .waitingToPlayAtSpecifiedRate
+                // only publish real changes (every publish re-renders every screen observing the player)
+                let waiting = status == .waitingToPlayAtSpecifiedRate
+                if waiting != self.loading { self.loading = waiting }
                 // still loading after Play is "playing" for the UI (no paused icon while it buffers)
                 let playing = status != .paused
                 if playing != self.isPlaying {

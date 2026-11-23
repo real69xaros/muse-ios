@@ -5,6 +5,9 @@ import SwiftUI
 struct HomeView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
+    // shelves that walk the whole library: computed once per library / plays / day, not per render
+    @State private var topArtistsMemo = Memo<[Artist]>()
+    @State private var rediscoverMemo = Memo<[Album]>()
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -27,6 +30,9 @@ struct HomeView: View {
 
     private var topArtists: [Artist] {
         let plays = store.plays
+        return topArtistsMemo.get([ObjectIdentifier(store.library), plays]) { computeTopArtists(plays) }
+    }
+    private func computeTopArtists(_ plays: [String: Int]) -> [Artist] {
         var scored: [(artist: Artist, plays: Int)] = []
         for a in store.library.artists.values {
             var n = 0
@@ -43,7 +49,12 @@ struct HomeView: View {
     /// Stable "random" albums that change once a day.
     private var rediscover: [Album] {
         let day = Int(Date().timeIntervalSince1970 / 86400)
-        return store.library.albumOrder.sorted { hash($0, day) < hash($1, day) }.prefix(12).compactMap { store.library.albums[$0] }
+        let lib = store.library
+        return rediscoverMemo.get([ObjectIdentifier(lib), day]) {
+            // hash each album once (not inside the sort comparator)
+            let ranked = lib.albumOrder.map { (key: $0, h: hash($0, day)) }.sorted { $0.h < $1.h }
+            return ranked.prefix(12).compactMap { lib.albums[$0.key] }
+        }
     }
     private func hash(_ s: String, _ salt: Int) -> UInt64 {
         var h: UInt64 = 1469598103934665603 ^ UInt64(salt)
@@ -100,14 +111,16 @@ struct HomeView: View {
                         ForEach(recentAlbums) { a in AlbumTile(album: a) }
                     }
                 }
-                if !topArtists.isEmpty {
+                let top = topArtists
+                if !top.isEmpty {
                     Shelf(title: tr("Οι καλλιτέχνες σου")) {
-                        ForEach(topArtists) { a in ArtistTile(artist: a) }
+                        ForEach(top) { a in ArtistTile(artist: a) }
                     }
                 }
-                if !rediscover.isEmpty {
+                let again = rediscover
+                if !again.isEmpty {
                     Shelf(title: tr("Ανακάλυψε ξανά")) {
-                        ForEach(rediscover) { a in AlbumTile(album: a) }
+                        ForEach(again) { a in AlbumTile(album: a) }
                     }
                 }
                 let mine = store.playlists + store.saved.filter { !$0.muse }
@@ -189,6 +202,15 @@ struct SearchView: View {
     @EnvironmentObject var player: Player
     @State private var query = ""
     @State private var remote: [Playlist] = []
+    // the library search runs once per query (not again on every unrelated re-render)
+    @State private var resultsMemo = Memo<Found>()
+    @State private var genresMemo = Memo<[(key: String, name: String, count: Int)]>()
+
+    private struct Found {
+        var songs: [Track]
+        var artists: [Artist]
+        var albums: [Album]
+    }
 
     private let colors: [Color] = [Color(hex: "#E13300"), Color(hex: "#1E3264"), Color(hex: "#8D67AB"), Color(hex: "#148A08"), Color(hex: "#BA5D07"), Color(hex: "#E8115B"), Color(hex: "#509BF5"), Color(hex: "#27856A")]
 
@@ -221,7 +243,8 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionTitle(title: tr("Περιήγηση σε όλα"))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                let genres = Array(store.library.genres().prefix(24))
+                let lib = store.library
+                let genres = genresMemo.get([ObjectIdentifier(lib)]) { Array(lib.genres().prefix(24)) }
                 ForEach(0..<genres.count, id: \.self) { i in
                     let g = genres[i]
                     NavigationLink(value: Route.genre(g.key, g.name)) {
@@ -241,9 +264,14 @@ struct SearchView: View {
 
     private var results: some View {
         let q = query
-        let songs = store.library.search(q)
-        let artists = store.library.searchArtists(q)
-        let albums = store.library.searchAlbums(q)
+        let lib = store.library
+        let found = resultsMemo.get([q, ObjectIdentifier(lib)]) {
+            // only the first 30 songs are shown: no need to keep the whole match list
+            Found(songs: Array(lib.search(q).prefix(30)), artists: lib.searchArtists(q), albums: lib.searchAlbums(q))
+        }
+        let songs = found.songs
+        let artists = found.artists
+        let albums = found.albums
         return VStack(alignment: .leading, spacing: 0) {
             if songs.isEmpty && artists.isEmpty && albums.isEmpty && remote.isEmpty {
                 Text(tr("Δεν βρέθηκε τίποτα για «\(q)»")).foregroundColor(Theme.muted).padding(30).frame(maxWidth: .infinity)

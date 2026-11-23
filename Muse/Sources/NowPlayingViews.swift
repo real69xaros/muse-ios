@@ -29,14 +29,9 @@ struct MiniPlayer: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                GeometryReader { g in
-                    Capsule().fill(Color.white.opacity(0.2))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(player.duration > 0 ? min(1, player.position / player.duration) : 0))
-                        }
-                }
-                .frame(height: 2)
-                .padding(.horizontal, 10)
+                MiniProgress(clock: player.clock, duration: player.duration)
+                    .frame(height: 2)
+                    .padding(.horizontal, 10)
             }
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(color.opacity(0.9)).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous)))
             .padding(.horizontal, 8)
@@ -46,6 +41,21 @@ struct MiniPlayer: View {
                 if v.translation.width < -50 { player.next() } else if v.translation.width > 50 { player.previous() } else if v.translation.height < -30 { player.showNowPlaying = true }
             })
             .modifier(CoverColor(path: t.coverUrl, color: $color))
+        }
+    }
+}
+
+/// The mini player's thin progress line (the only part of it that follows every tick).
+private struct MiniProgress: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+
+    var body: some View {
+        GeometryReader { g in
+            Capsule().fill(Color.white.opacity(0.2))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.white).frame(width: g.size.width * CGFloat(duration > 0 ? min(1, clock.position / duration) : 0))
+                }
         }
     }
 }
@@ -69,7 +79,6 @@ struct NowPlayingView: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
     @State private var color = Theme.card2
-    @State private var scrubbing: Double?
     @State private var sheet: NPSheet?
     @State private var drag: CGFloat = 0
 
@@ -152,12 +161,7 @@ struct NowPlayingView: View {
             }
             .padding(.horizontal, 24)
 
-            Scrubber(position: scrubbing ?? player.position, duration: player.duration) { v in
-                scrubbing = v
-            } onEnd: { v in
-                player.seek(v)
-                scrubbing = nil
-            }
+            PlayerScrubber(clock: player.clock, duration: player.duration, seek: { v in player.seek(v) })
             .padding(.horizontal, 24)
             .padding(.top, 18)
 
@@ -222,6 +226,24 @@ struct NowPlayingView: View {
     }
 }
 
+/// The scrubber fed by the playback clock; dragging state lives here too, so neither the ticks
+/// nor a drag re-render the rest of the now-playing screen.
+private struct PlayerScrubber: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+    let seek: (Double) -> Void
+    @State private var scrubbing: Double?
+
+    var body: some View {
+        Scrubber(position: scrubbing ?? clock.position, duration: duration) { v in
+            scrubbing = v
+        } onEnd: { v in
+            seek(v)
+            scrubbing = nil
+        }
+    }
+}
+
 struct Scrubber: View {
     let position: Double
     let duration: Double
@@ -275,25 +297,7 @@ struct LyricsView: View {
         ZStack {
             color.ignoresSafeArea()
             if let l = lyrics {
-                let cur: Int? = l.synced ? l.lines.lastIndex(where: { $0.time <= player.position + 0.25 }) : nil
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
-                            ForEach(Array(l.lines.enumerated()), id: \.offset) { i, line in
-                                Text(line.text.trimmingCharacters(in: .whitespaces).isEmpty ? "♪" : line.text)
-                                    .font(.system(size: 26, weight: .heavy))
-                                    .foregroundColor(.white.opacity(lineOpacity(i, cur, synced: l.synced)))
-                                    .id(i)
-                                    .onTapGesture { if l.synced { player.seek(line.time) } }
-                            }
-                        }
-                        .padding(24)
-                        .padding(.vertical, 120)
-                    }
-                    .onChange(of: cur) { c in
-                        if let c { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(c, anchor: .center) } }
-                    }
-                }
+                LyricsLines(lyrics: l, clock: player.clock, seek: { player.seek($0) })
             } else if loaded {
                 VStack(spacing: 10) {
                     Image(systemName: "music.mic").font(.largeTitle)
@@ -312,6 +316,36 @@ struct LyricsView: View {
         }
         .modifier(CoverColor(path: player.current?.coverUrl, color: $color))
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// The lyric lines; only this part follows the playback clock (for the highlighted line).
+private struct LyricsLines: View {
+    let lyrics: Lyrics
+    @ObservedObject var clock: PlaybackClock
+    let seek: (Double) -> Void
+
+    var body: some View {
+        let l = lyrics
+        let cur: Int? = l.synced ? l.lines.lastIndex(where: { $0.time <= clock.position + 0.25 }) : nil
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(Array(l.lines.enumerated()), id: \.offset) { i, line in
+                        Text(line.text.trimmingCharacters(in: .whitespaces).isEmpty ? "♪" : line.text)
+                            .font(.system(size: 26, weight: .heavy))
+                            .foregroundColor(.white.opacity(lineOpacity(i, cur, synced: l.synced)))
+                            .id(i)
+                            .onTapGesture { if l.synced { seek(line.time) } }
+                    }
+                }
+                .padding(24)
+                .padding(.vertical, 120)
+            }
+            .onChange(of: cur) { c in
+                if let c { withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(c, anchor: .center) } }
+            }
+        }
     }
 
     private func lineOpacity(_ i: Int, _ cur: Int?, synced: Bool) -> Double {

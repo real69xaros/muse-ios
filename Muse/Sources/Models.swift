@@ -331,6 +331,9 @@ final class Library {
     let artists: [String: Artist]
     let artistOrder: [String]
     private let searchKeys: [String: String]
+    /// Folded names, built once (search runs on every keystroke).
+    private let artistSearchKeys: [String: String]
+    private let albumSearchKeys: [String: (title: String, artist: String)]
 
     static let empty = Library([])
 
@@ -369,6 +372,7 @@ final class Library {
             )
         }
         self.albums = albums
+        albumSearchKeys = albums.mapValues { (title: fold($0.title), artist: fold($0.artist)) }
         albumOrder = albums.values.sorted { a, b in
             if (a.year ?? 0) != (b.year ?? 0) { return (a.year ?? 0) > (b.year ?? 0) }
             return a.title.lowercased() < b.title.lowercased()
@@ -414,6 +418,7 @@ final class Library {
             )
         }
         self.artists = artists
+        artistSearchKeys = artists.mapValues { fold($0.name) }
         artistOrder = artists.values.sorted { $0.name.lowercased() < $1.name.lowercased() }.map { $0.key }
     }
 
@@ -428,12 +433,15 @@ final class Library {
     func searchArtists(_ q: String) -> [Artist] {
         let f = fold(q.trimmingCharacters(in: .whitespaces))
         if f.isEmpty { return [] }
-        return artists.values.filter { fold($0.name).contains(f) }.sorted { $0.tracks.count > $1.tracks.count }
+        return artists.values.filter { (artistSearchKeys[$0.key] ?? fold($0.name)).contains(f) }.sorted { $0.tracks.count > $1.tracks.count }
     }
     func searchAlbums(_ q: String) -> [Album] {
         let f = fold(q.trimmingCharacters(in: .whitespaces))
         if f.isEmpty { return [] }
-        return albums.values.filter { fold($0.title).contains(f) || fold($0.artist).contains(f) }
+        return albums.values.filter { a in
+            let k = albumSearchKeys[a.key] ?? (title: fold(a.title), artist: fold(a.artist))
+            return k.title.contains(f) || k.artist.contains(f)
+        }
     }
 
     /// (key, name, song count), most songs first.

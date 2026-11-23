@@ -112,8 +112,12 @@ struct Cover: View {
     private var url: URL? { API.shared.coverURL(path, size: loadSize ?? max(96, Int(size * UIScreen.main.scale))) }
 
     var body: some View {
+        // a cover already in the memory cache shows in the first frame (no placeholder flash when
+        // rows scroll back in); the task below only runs the network / decode for new ones
+        let u = url
+        let shown = u.flatMap { ImageLoader.shared.cached($0) } ?? image
         ZStack {
-            if let image {
+            if let image = shown {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 LinearGradient(colors: [seedColor(seed).opacity(0.95), seedColor(seed + "x").opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -122,8 +126,8 @@ struct Cover: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: circle ? size / 2 : corner, style: .continuous))
-        .task(id: url) {
-            guard let url else { image = nil; return }
+        .task(id: u) {
+            guard let url = u else { image = nil; return }
             if let c = ImageLoader.shared.cached(url) {
                 image = c
                 return

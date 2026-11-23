@@ -74,10 +74,15 @@ struct ArtistView: View {
     @State private var color = Theme.card2
     @State private var showAllPopular = false
     @State private var showBio = false
+    /// Songs by plays: sorted once per library / plays change, not on every render.
+    @State private var popularMemo = Memo<[Track]>()
 
     var body: some View {
         if let ar = store.library.artists[key] {
-            let popular = ar.tracks.sorted { (store.plays[$0.id] ?? 0, $0.year ?? 0) > (store.plays[$1.id] ?? 0, $1.year ?? 0) }
+            let plays = store.plays
+            let popular = popularMemo.get([ObjectIdentifier(store.library), key, plays]) {
+                ar.tracks.sorted { (plays[$0.id] ?? 0, $0.year ?? 0) > (plays[$1.id] ?? 0, $1.year ?? 0) }
+            }
             let ids = ar.tracks.map { $0.id }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -350,9 +355,12 @@ struct GenreView: View {
     @EnvironmentObject var player: Player
     let key: String
     let name: String
+    /// The genre filter walks the whole library: once per library, not on every render.
+    @State private var tracksMemo = Memo<[Track]>()
 
     var body: some View {
-        let tracks = store.library.genreTracks(key)
+        let lib = store.library
+        let tracks = tracksMemo.get([ObjectIdentifier(lib), key]) { lib.genreTracks(key) }
         let ids = tracks.map { $0.id }
         ScrollView {
             VStack(spacing: 0) {

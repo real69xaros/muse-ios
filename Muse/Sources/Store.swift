@@ -15,7 +15,11 @@ final class Store: ObservableObject {
     @Published var library = Library.empty
     @Published var playlists: [Playlist] = []
     /// Most recently liked first.
-    @Published var liked: [String] = []
+    @Published var liked: [String] = [] {
+        didSet { likedSet = Set(liked) }
+    }
+    /// Same ids as a set: every song row asks isLiked, so it must not scan the whole list.
+    private var likedSet = Set<String>()
     @Published var followed: [String] = []
     @Published var saved: [Playlist] = []
     @Published var charts: [Playlist] = []
@@ -372,7 +376,7 @@ final class Store: ObservableObject {
 
     /* ---------------- likes / follows ---------------- */
 
-    func isLiked(_ id: String) -> Bool { liked.contains(id) }
+    func isLiked(_ id: String) -> Bool { likedSet.contains(id) }
 
     func toggleLike(_ id: String) {
         let on = !isLiked(id)

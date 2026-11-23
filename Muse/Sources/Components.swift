@@ -57,12 +57,29 @@ struct RouteView: View {
     }
 }
 
+/* ---------------- cached derived data ---------------- */
+
+/// Keeps the last result of an expensive computation (search, sorting, home shelves) and
+/// recomputes it only when its inputs change, not on every render of the view.
+/// Hold it in `@State` (it is a plain class: reading it never triggers a re-render).
+final class Memo<Value> {
+    private var key: [AnyHashable]?
+    private var value: Value?
+
+    func get(_ key: [AnyHashable], _ make: () -> Value) -> Value {
+        if let v = value, self.key == key { return v }
+        let v = make()
+        self.key = key
+        value = v
+        return v
+    }
+}
+
 /* ---------------- song rows ---------------- */
 
 struct TrackRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
-    @ObservedObject private var dl = Downloads.shared
     let track: Track
     var number: Int? = nil
     var showCover = true
@@ -91,9 +108,7 @@ struct TrackRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title).font(.body.weight(.medium)).foregroundColor(isCurrent ? Theme.accent2 : .white).lineLimit(1)
                 HStack(spacing: 4) {
-                    if Downloads.shared.has(track.id) {
-                        Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundColor(Theme.accent2)
-                    }
+                    DownloadedMark(id: track.id)
                     Text(track.artist).font(.subheadline).foregroundColor(Theme.muted).lineLimit(1)
                 }
             }
@@ -110,6 +125,19 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
         .contextMenu { TrackActions(track: track, playlistId: playlistId, onRemove: onRemove) }
+    }
+}
+
+/// The "downloaded" mark of a song row. It alone observes Downloads, so download progress
+/// (published every few percent) doesn't re-render whole rows.
+private struct DownloadedMark: View {
+    @ObservedObject private var dl = Downloads.shared
+    let id: String
+
+    var body: some View {
+        if dl.has(id) {
+            Image(systemName: "arrow.down.circle.fill").font(.caption2).foregroundColor(Theme.accent2)
+        }
     }
 }
 
