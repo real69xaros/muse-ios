@@ -157,6 +157,11 @@ struct NowPlayingView: View {
             withAnimation(.spring()) { drag = 0 }
         })
         .modifier(CoverColor(path: player.current?.coverUrl, color: $color))
+        .background {
+            Color.clear.sheet(item: Binding(get: { router.addToPlaylist.map { IdList(ids: $0) } }, set: { router.addToPlaylist = $0?.ids })) { l in
+                AddToPlaylistSheet(ids: l.ids)
+            }
+        }
         .sheet(item: $sheet) { s in
             switch s {
             case .lyrics: LyricsView()
@@ -191,7 +196,15 @@ struct NowPlayingView: View {
 
             Spacer(minLength: 16)
 
-            Cover(path: t.coverUrl, seed: t.albumKey, size: w, corner: 10, loadSize: 900)
+            ZStack {
+                Cover(path: t.coverUrl, seed: t.albumKey, size: w, corner: 10, loadSize: 900)
+                    .id(t.id)
+                    .transition(.coverBurn)
+                    // newer covers sit behind, so the old one burns away on top of the next
+                    .zIndex(-Double(player.changeCount))
+            }
+            .frame(width: w, height: w)
+            .animation(.easeIn(duration: 0.85), value: t.id)
                 .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
                 .scaleEffect(player.isPlaying ? 1 : 0.88)
                 .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
@@ -227,13 +240,19 @@ struct NowPlayingView: View {
             .padding(.top, 18)
 
             HStack {
-                Button { player.cycleShuffle() } label: {
+                Menu {
+                    Button { player.setShuffle(.off) } label: { Label(tr("Τυχαία σειρά: ανενεργή"), systemImage: "arrow.right") }
+                    Button { player.setShuffle(.on) } label: { Label(tr("Τυχαία σειρά"), systemImage: "shuffle") }
+                    Button { player.setShuffle(.smart) } label: { Label("Smart Shuffle", systemImage: "sparkles") }
+                } label: {
                     Image(systemName: "shuffle").font(.title3.weight(.semibold))
                         .foregroundColor(player.shuffle == .off ? .white.opacity(0.75) : Theme.accent2)
                         .overlay(alignment: .topTrailing) {
                             if player.shuffle == .smart { Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.accent2).offset(x: 7, y: -6) }
                         }
                         .symbolBounce(player.shuffle.rawValue)
+                } primaryAction: {
+                    player.toggleShuffle()
                 }
                 .haptic(player.shuffle.rawValue)
                 Spacer()

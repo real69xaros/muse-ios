@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var router: Router
+    @EnvironmentObject var player: Player
     @ObservedObject var dl = Downloads.shared
     @Environment(\.openURL) var openURL
     @State private var name = ""
@@ -140,6 +141,18 @@ struct SettingsView: View {
                 }
             }
             .sheet(isPresented: $showEQ) { EqualizerView() }
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("Crossfade", systemImage: "wave.3.right")
+                        Spacer()
+                        Text(player.crossfade == 0 ? tr("Ανενεργό") : "\(Int(player.crossfade)) s").foregroundColor(Theme.muted).monospacedDigit()
+                    }
+                    Slider(value: Binding(get: { player.crossfade }, set: { player.setCrossfade($0) }), in: 0...12, step: 1)
+                }
+            } footer: {
+                Text(tr("Τα τραγούδια μπλέκονται ομαλά σαν DJ: το ένα σβήνει σιγά σιγά ενώ ξεκινάει το επόμενο. Όταν αλλάζεις τραγούδι μόνος σου, γίνεται μια γρήγορη μετάβαση."))
+            }
 
             // ---------- downloads ----------
             Section(tr("Λήψεις & offline")) {

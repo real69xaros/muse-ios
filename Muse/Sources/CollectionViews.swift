@@ -29,7 +29,7 @@ struct AlbumView: View {
                     }
                     PlayRow(
                         shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
-                        onShuffle: { player.cycleShuffle() },
+                        onShuffle: { player.toggleShuffle() },
                         onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                         extra: AnyView(HStack(spacing: 18) {
                             DownloadButton(key: "al:" + al.key)
@@ -99,7 +99,7 @@ struct ArtistView: View {
 
                     PlayRow(
                         shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ar.name, ids: ids),
-                        onShuffle: { player.cycleShuffle() },
+                        onShuffle: { player.toggleShuffle() },
                         onPlay: { isPlaying(player, context: ar.name, ids: ids) ? player.pause() : player.play(ids: popular.map { $0.id }, start: player.shuffle == .off ? 0 : nil, context: ar.name) },
                         extra: AnyView(HStack(spacing: 16) {
                             Button { store.toggleFollow(ar.name) } label: {
@@ -245,7 +245,7 @@ struct PlaylistView: View {
                 }
                 PlayRow(
                     shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
-                    onShuffle: { player.cycleShuffle() },
+                    onShuffle: { player.toggleShuffle() },
                     onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                     extra: AnyView(HStack(spacing: 20) {
                         DownloadButton(key: "pl:" + p.id)
@@ -331,7 +331,7 @@ struct LikedView: View {
                 }
                 PlayRow(
                     shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
-                    onShuffle: { player.cycleShuffle() },
+                    onShuffle: { player.toggleShuffle() },
                     onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                     extra: AnyView(DownloadButton(key: "liked"))
                 )
@@ -369,7 +369,7 @@ struct GenreView: View {
                 }
                 PlayRow(
                     shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: name, ids: ids),
-                    onShuffle: { player.cycleShuffle() },
+                    onShuffle: { player.toggleShuffle() },
                     onPlay: { isPlaying(player, context: name, ids: ids) ? player.pause() : player.play(ids: ids, start: nil, context: name) }
                 )
                 TrackList(tracks: tracks, context: name)

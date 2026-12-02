@@ -39,12 +39,27 @@ final class Player: ObservableObject {
     @Published var sleepEndOfTrack = false
     @Published var showNowPlaying = false
 
-    private let player = AVPlayer()
+    /// Crossfade length in seconds (0 = off). Songs blend like a DJ mix: the old one fades out while
+    /// the next one fades in. Skipping by hand uses a short fade.
+    @Published private(set) var crossfade: Double = UserDefaults.standard.double(forKey: "crossfade")
+    /// Bumped on every song change (the now-playing cover transition uses it to stack covers).
+    @Published private(set) var changeCount = 0
+
+    /// Two players, so the previous song can fade out on one while the next starts on the other.
+    private let players = [AVPlayer(), AVPlayer()]
+    private var active = 0
+    private var player: AVPlayer { players[active] }
+    private var fadingOut: AVPlayer?
+    private var fadeTask: Task<Void, Never>?
     private weak var store: Store?
-    private var timeObserver: Any?
+    private var timeObservers: [Any] = []
     private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
-    private var rateObserver: NSKeyValueObservation?
+    private var rateObservers: [NSKeyValueObservation] = []
+    private var watchdog: Task<Void, Never>?
+    private var stuckChecks = 0
+    private var lastCheckPos: Double = -1
     /// Order the songs had before shuffle (to switch shuffle off again).
     private var original: [String] = []
     private var seenRecs: [String] = []
@@ -62,30 +77,113 @@ final class Player: ObservableObject {
     init() {
         shuffle = Shuffle(rawValue: UserDefaults.standard.integer(forKey: "shuffle")) ?? .off
         repeatMode = Repeat(rawValue: UserDefaults.standard.integer(forKey: "repeat")) ?? .off
-        player.automaticallyWaitsToMinimizeStalling = true
         setupSession()
         setupRemote()
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated { self?.tick(t.seconds) }
-        }
-        rateObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
-            let status = p.timeControlStatus
-            Task { @MainActor in
-                guard let self else { return }
-                // only publish real changes (every publish re-renders every screen observing the player)
-                let waiting = status == .waitingToPlayAtSpecifiedRate
-                if waiting != self.loading { self.loading = waiting }
-                // still loading after Play is "playing" for the UI (no paused icon while it buffers)
-                let playing = status != .paused
-                if playing != self.isPlaying {
-                    self.isPlaying = playing
-                    self.updateNowPlaying()
+        for (n, p) in players.enumerated() {
+            p.automaticallyWaitsToMinimizeStalling = true
+            // only the active player drives the UI; the other one is just fading out
+            timeObservers.append(p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+                MainActor.assumeIsolated {
+                    guard let self, self.active == n else { return }
+                    self.tick(t.seconds)
                 }
+            })
+            rateObservers.append(p.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
+                let status = p.timeControlStatus
+                Task { @MainActor in
+                    guard let self, self.active == n else { return }
+                    self.statusChanged(status)
+                }
+            })
+        }
+        // a stream that hangs at the very end (no "finished" event) or stops by itself: move on
+        watchdog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                self?.checkStuck()
             }
         }
         NotificationCenter.default.addObserver(forName: .museSignedOut, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
         }
+    }
+
+    private func statusChanged(_ status: AVPlayer.TimeControlStatus) {
+        // only publish real changes (every publish re-renders every screen observing the player)
+        let waiting = status == .waitingToPlayAtSpecifiedRate
+        if waiting != loading { loading = waiting }
+        // still loading after Play is "playing" for the UI (no paused icon while it buffers)
+        let playing = status != .paused
+        if playing != isPlaying {
+            isPlaying = playing
+            updateNowPlaying()
+        }
+    }
+
+    /// Every 2 s: a song stuck within the last seconds is treated as finished; a failed one is skipped.
+    private func checkStuck() {
+        guard isPlaying, let item = player.currentItem else {
+            stuckChecks = 0
+            return
+        }
+        if item.status == .failed {
+            stuckChecks = 0
+            next(fade: 0)
+            return
+        }
+        let t = player.currentTime().seconds
+        guard t.isFinite else { return }
+        if abs(t - lastCheckPos) < 0.05 { stuckChecks += 1 } else { stuckChecks = 0 }
+        lastCheckPos = t
+        let len = duration > 0 ? duration : (current?.duration ?? 0)
+        if stuckChecks >= 2, len > 0, t >= len - 3 {
+            stuckChecks = 0
+            ended()
+        } else if stuckChecks == 5 {
+            // stalled mid-song for ~10 s: nudge the player
+            player.play()
+        }
+    }
+
+    /* ---------------- crossfade ---------------- */
+
+    func setCrossfade(_ seconds: Double) {
+        crossfade = max(0, min(12, seconds.rounded()))
+        UserDefaults.standard.set(crossfade, forKey: "crossfade")
+    }
+
+    /// Fade length for a song change made by hand (skip / previous / tapping another song).
+    private var skipFade: Double { crossfade > 0 ? min(crossfade, 1.5) : 0 }
+
+    /// Equal-power curves, so the loudness stays even through the blend.
+    private func runFade(from old: AVPlayer, to new: AVPlayer, over secs: Double) {
+        fadeTask?.cancel()
+        fadingOut = old
+        let start = Date()
+        fadeTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let x = min(1, Date().timeIntervalSince(start) / secs)
+                old.volume = Float(cos(x * .pi / 2))
+                new.volume = Float(sin(x * .pi / 2))
+                if x >= 1 { break }
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            self?.finishFade()
+        }
+    }
+
+    /// Ends a running fade at once: the old song stops, the new one is at full volume.
+    private func finishFade() {
+        fadeTask?.cancel()
+        fadeTask = nil
+        if let old = fadingOut {
+            old.pause()
+            old.replaceCurrentItem(with: nil)
+            old.volume = 1
+            fadingOut = nil
+        }
+        player.volume = 1
     }
 
     func attach(_ store: Store) {
@@ -247,7 +345,7 @@ final class Player: ObservableObject {
             let pick = first.flatMap { lib.byId[$0] } ?? tracks.randomElement()
             let rest = tracks.filter { $0.id != pick?.id }
             var order = SmartShuffle.order(rest, taste, before: pick)
-            if shuffle == .smart { order = smartMix(order, base: tracks) }
+            if shuffle == .smart { order = smartMix(order, base: tracks, before: pick) }
             queue = (pick.map { [$0.id] } ?? []) + order.map { $0.id }
             load(0, autoplay: true)
         } else {
@@ -262,12 +360,14 @@ final class Player: ObservableObject {
         play(ids: ids, start: ids.firstIndex(of: t.id) ?? 0, context: context)
     }
 
-    private func smartMix(_ order: [Track], base: [Track]) -> [Track] {
+    /// Smart Shuffle: the songs as a flow (similar songs follow each other) with similar library
+    /// songs placed next to the ones they fit.
+    private func smartMix(_ order: [Track], base: [Track], before: Track?) -> [Track] {
         guard let lib = store?.library else { return order }
         let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: SmartShuffle.smartCount(order.count))
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
-        return SmartShuffle.mixIn(order, recs)
+        return SmartShuffle.fitIn(SmartShuffle.flow(order, taste, before: before), recs, before: before)
     }
 
     private func showToastIfSmart() {
@@ -310,7 +410,7 @@ final class Player: ObservableObject {
 
     func jump(to i: Int) {
         guard queue.indices.contains(i) else { return }
-        load(i, autoplay: true)
+        load(i, autoplay: true, fade: skipFade)
     }
 
     var upNext: [Track] {
@@ -320,7 +420,7 @@ final class Player: ObservableObject {
 
     /* ---------------- transport ---------------- */
 
-    private func load(_ i: Int, autoplay: Bool, at: Double = 0) {
+    private func load(_ i: Int, autoplay: Bool, at: Double = 0, fade: Double = 0) {
         finishListen()
         guard queue.indices.contains(i), let lib = store?.library else { return }
         // a queued song that is no longer in the library: skip to the next one instead of stopping
@@ -340,6 +440,11 @@ final class Player: ObservableObject {
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.ended() }
         }
+        // the stream broke off mid-song: go on with the next one instead of going quiet
+        if let o = failObserver { NotificationCenter.default.removeObserver(o) }
+        failObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.next(fade: 0) }
+        }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] it, _ in
             let failed = it.status == .failed
             let dur = it.duration.seconds
@@ -348,11 +453,25 @@ final class Player: ObservableObject {
                 if dur.isFinite && dur > 0 { self.duration = dur }
                 if failed {
                     self.store?.showToast(tr("Δεν ήταν δυνατή η αναπαραγωγή του τραγουδιού"))
-                    self.next()
+                    self.next(fade: 0)
                 }
             }
         }
-        player.replaceCurrentItem(with: item)
+        // crossfade: the song playing now goes on fading out on the other player
+        let fadeSecs = (fade > 0 && autoplay && isPlaying && player.currentItem != nil && player.timeControlStatus == .playing) ? fade : 0
+        finishFade()
+        if fadeSecs > 0 {
+            let old = player
+            active = 1 - active
+            player.volume = 0
+            player.replaceCurrentItem(with: item)
+            runFade(from: old, to: player, over: fadeSecs)
+        } else {
+            player.replaceCurrentItem(with: item)
+        }
+        stuckChecks = 0
+        lastCheckPos = -1
+        changeCount &+= 1
         if at > 0 { player.seek(to: CMTime(seconds: at, preferredTimescale: 600)) }
         listenTrack = t.id
         listenStarted = Int64(Date().timeIntervalSince1970 * 1000)
@@ -362,6 +481,11 @@ final class Player: ObservableObject {
         if autoplay { play() } else { updateNowPlaying() }
         if shuffle == .smart { growSmartIfNeeded() }
         saveState()
+        // the next cover is ready before the player shows it
+        if let n = upNext.first, let u = API.shared.coverURL(n.coverUrl, size: 900) {
+            let path = n.coverUrl
+            Task { _ = await ImageLoader.shared.image(u, path: path) }
+        }
     }
 
     func play() {
@@ -376,6 +500,7 @@ final class Player: ObservableObject {
     }
 
     func pause() {
+        finishFade()
         player.pause()
         isPlaying = false
         updateNowPlaying()
@@ -386,6 +511,7 @@ final class Player: ObservableObject {
 
     func stop() {
         finishListen()
+        finishFade()
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -403,10 +529,11 @@ final class Player: ObservableObject {
         lastTick = nil
     }
 
-    func next() {
+    /// `fade`: nil = a song change by hand (short fade when crossfade is on).
+    func next(fade: Double? = nil) {
         guard let i = index else { return }
         if i + 1 < queue.count {
-            load(i + 1, autoplay: true)
+            load(i + 1, autoplay: true, fade: fade ?? skipFade)
         } else if repeatMode == .all, !original.isEmpty {
             play(ids: original, start: shuffle == .off ? 0 : nil, context: contextName)
         } else if shuffle == .smart {
@@ -424,7 +551,7 @@ final class Player: ObservableObject {
             return
         }
         guard let i = index else { return }
-        if i > 0 { load(i - 1, autoplay: true) } else { seek(0) }
+        if i > 0 { load(i - 1, autoplay: true, fade: skipFade) } else { seek(0) }
     }
 
     private func ended() {
@@ -443,11 +570,21 @@ final class Player: ObservableObject {
             play()
             return
         }
-        next()
+        next(fade: 0)
     }
 
     func cycleShuffle() {
-        let newMode: Shuffle = shuffle == .off ? .on : (shuffle == .on ? .smart : .off)
+        setShuffle(shuffle == .off ? .on : (shuffle == .on ? .smart : .off))
+    }
+
+    /// The shuffle button: on / off (Smart Shuffle only when picked from its menu, so it never
+    /// turns on by an extra tap).
+    func toggleShuffle() {
+        setShuffle(shuffle == .off ? .on : .off)
+    }
+
+    func setShuffle(_ newMode: Shuffle) {
+        guard newMode != shuffle else { return }
         shuffle = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: "shuffle")
         guard let i = index, let lib = store?.library, let cur = current else {
@@ -458,11 +595,12 @@ final class Player: ObservableObject {
         case .on:
             let rest = queue.dropFirst(i + 1).filter { !recommended.contains($0) }.compactMap { lib.byId[$0] }
             queue = Array(queue.prefix(i + 1)) + SmartShuffle.order(rest, taste, before: cur).map { $0.id }
+            recommended = recommended.filter { $0 == cur.id }
             store?.showToast(tr("Τυχαία σειρά: ενεργή"))
         case .smart:
             let rest = queue.dropFirst(i + 1).compactMap { lib.byId[$0] }
             let base = original.compactMap { lib.byId[$0] }
-            queue = Array(queue.prefix(i + 1)) + smartMix(rest, base: base.isEmpty ? rest : base).map { $0.id }
+            queue = Array(queue.prefix(i + 1)) + smartMix(rest, base: base.isEmpty ? rest : base, before: cur).map { $0.id }
             store?.showToast(tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια"))
         case .off:
             // back to the original order, continuing after the current song
@@ -488,7 +626,8 @@ final class Player: ObservableObject {
         let base = (original.isEmpty ? Array(queue.suffix(20)) : original).compactMap { lib.byId[$0] }
         if !original.isEmpty {
             // a new round: the list again in a new order, with new similar songs mixed in
-            let round = smartMix(SmartShuffle.order(base, taste, before: current), base: base)
+            let last = queue.last.flatMap { lib.byId[$0] }
+            let round = smartMix(SmartShuffle.order(base, taste, before: last), base: base, before: last)
             queue += round.map { $0.id }
             return
         }
@@ -496,7 +635,7 @@ final class Player: ObservableObject {
         guard !recs.isEmpty else { return }
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
-        queue += recs.map { $0.id }
+        queue += SmartShuffle.flow(recs, taste, before: queue.last.flatMap { lib.byId[$0] }).map { $0.id }
     }
 
     /* ---------------- sleep timer ---------------- */
@@ -532,6 +671,11 @@ final class Player: ObservableObject {
         }
         lastTick = isPlaying ? t : nil
         if Int(t) % 10 == 0 { saveState() }
+        // crossfade: start the next song this many seconds before the end
+        if crossfade > 0, isPlaying, fadeTask == nil, !sleepEndOfTrack, repeatMode != .one,
+           let i = index, i + 1 < queue.count, duration > crossfade * 2 + 2, t >= duration - crossfade {
+            next(fade: crossfade)
+        }
     }
 
     private func finishListen() {

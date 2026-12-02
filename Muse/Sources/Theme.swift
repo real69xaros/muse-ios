@@ -64,19 +64,57 @@ func seedColor(_ seed: String) -> Color {
 final class ImageLoader: @unchecked Sendable {
     static let shared = ImageLoader()
     private let memory = NSCache<NSURL, UIImage>()
+    /// Latest image per cover path (any size): shown while a bigger size loads.
+    private let byPath = NSCache<NSString, UIImage>()
+    private var inflight: [URL: Task<UIImage?, Never>] = [:]
+    private let lock = NSLock()
 
-    init() { memory.countLimit = 400 }
+    init() {
+        memory.countLimit = 400
+        byPath.countLimit = 400
+    }
 
     func cached(_ url: URL) -> UIImage? { memory.object(forKey: url as NSURL) }
 
-    func image(_ url: URL) async -> UIImage? {
+    func anyCached(_ path: String?) -> UIImage? {
+        guard let path, !path.isEmpty else { return nil }
+        return byPath.object(forKey: path as NSString)
+    }
+
+    /// Loads a cover. One download per URL even if many views ask; the download keeps going when the
+    /// view that asked goes away (e.g. the player opening), and is retried when it fails.
+    func image(_ url: URL, path: String? = nil) async -> UIImage? {
         if let m = cached(url) { return m }
-        var req = URLRequest(url: url)
-        req.cachePolicy = .returnCacheDataElseLoad
-        guard let res = try? await API.shared.session.data(for: req), let img = UIImage(data: res.0) else { return nil }
-        let out = img.preparingForDisplay() ?? img
-        memory.setObject(out, forKey: url as NSURL)
-        return out
+        let task: Task<UIImage?, Never> = lock.withLock {
+            if let t = inflight[url] { return t }
+            let t = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+                await self?.fetch(url, path: path)
+            }
+            inflight[url] = t
+            return t
+        }
+        let img = await task.value
+        lock.withLock { inflight[url] = nil }
+        return img
+    }
+
+    private func fetch(_ url: URL, path: String?) async -> UIImage? {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000) }
+            var req = URLRequest(url: url, timeoutInterval: 20)
+            req.cachePolicy = attempt == 0 ? .returnCacheDataElseLoad : .reloadIgnoringLocalCacheData
+            guard let (data, resp) = try? await API.shared.session.data(for: req) else { continue }
+            if let h = resp as? HTTPURLResponse, h.statusCode != 200 {
+                if h.statusCode == 404 { return nil }
+                continue
+            }
+            guard let img = UIImage(data: data) else { continue }
+            let out = img.preparingForDisplay() ?? img
+            memory.setObject(out, forKey: url as NSURL)
+            if let path, !path.isEmpty { byPath.setObject(out, forKey: path as NSString) }
+            return out
+        }
+        return nil
     }
 }
 
@@ -115,7 +153,7 @@ struct Cover: View {
         // a cover already in the memory cache shows in the first frame (no placeholder flash when
         // rows scroll back in); the task below only runs the network / decode for new ones
         let u = url
-        let shown = u.flatMap { ImageLoader.shared.cached($0) } ?? image
+        let shown = u.flatMap { ImageLoader.shared.cached($0) } ?? image ?? ImageLoader.shared.anyCached(path)
         ZStack {
             if let image = shown {
                 Image(uiImage: image).resizable().scaledToFill()
@@ -132,7 +170,7 @@ struct Cover: View {
                 image = c
                 return
             }
-            image = await ImageLoader.shared.image(url)
+            if let img = await ImageLoader.shared.image(url, path: path) { image = img }
         }
     }
 }

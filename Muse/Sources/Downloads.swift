@@ -317,7 +317,7 @@ struct DownloadsView: View {
                 }
                 PlayRow(
                     shuffleOn: player.shuffle != .off, playing: false,
-                    onShuffle: { player.cycleShuffle() },
+                    onShuffle: { player.toggleShuffle() },
                     onPlay: { player.play(ids: tracks.map { $0.id }, start: player.shuffle == .off ? 0 : nil, context: tr("Λήψεις")) }
                 )
                 if tracks.isEmpty {

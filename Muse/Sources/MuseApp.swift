@@ -117,7 +117,8 @@ struct MainView: View {
             }
         }
         .fullScreenCover(isPresented: $player.showNowPlaying) { NowPlayingView() }
-        .sheet(item: Binding(get: { router.addToPlaylist.map { IdList(ids: $0) } }, set: { router.addToPlaylist = $0?.ids })) { l in
+        // while the full-screen player is open, it shows this sheet itself (else it opens behind it)
+        .sheet(item: Binding(get: { player.showNowPlaying ? nil : router.addToPlaylist.map { IdList(ids: $0) } }, set: { router.addToPlaylist = $0?.ids })) { l in
             AddToPlaylistSheet(ids: l.ids)
         }
     }

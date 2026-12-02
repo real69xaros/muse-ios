@@ -3,7 +3,9 @@ import Foundation
 /// Smarter shuffle (same rules as the desktop and Android apps):
 ///  - weighted random order: liked songs a bit earlier, recently played songs later;
 ///  - the same artist / album never back to back;
-///  - Smart Shuffle mixes in similar library songs (same artists / genres), one after every 3 songs.
+///  - Smart Shuffle mixes in similar library songs (same artists / genres) and plays everything as a
+///    flow: each song fits the one before (same genre first, then shared artists and era), so trap
+///    follows trap and a recommended song lands next to the songs it sounds like.
 enum SmartShuffle {
     struct Taste {
         var liked: Set<String>
@@ -117,7 +119,7 @@ enum SmartShuffle {
             // "Electro House" ~ "House": half a genre match
             let gw = (genreWords(t).map { (words[$0] ?? 0) / count }.max() ?? 0) * 0.5
             // a little of every kind of match, so it isn't always the same artist again
-            let s = 3 * a.squareRoot() + 2 * rel.squareRoot() + 1.5 * max(g, gw).squareRoot()
+            let s = 3 * a.squareRoot() + 2 * rel.squareRoot() + 2.5 * max(g, gw).squareRoot()
             if s > 0 {
                 let w = s * weight(t.id, taste) * (taste.seenRecs.contains(t.id) ? 0.15 : 1.0)
                 scored.append((draw(w), t))
@@ -148,6 +150,121 @@ enum SmartShuffle {
             }
         }
         return out.shuffled()
+    }
+
+    /* ---------------- flow (Smart Shuffle) ---------------- */
+
+    private struct Features {
+        let artist: String
+        let names: Set<String>
+        let genres: Set<String>
+        let words: Set<String>
+        let year: Int?
+    }
+
+    private static func features(_ t: Track) -> Features {
+        Features(
+            artist: artistOf(t),
+            names: Set(t.artists.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }),
+            genres: Set(genresOf(t)),
+            words: Set(genreWords(t)),
+            year: t.year
+        )
+    }
+
+    /// How well `b` follows `a`: the same genre counts most, then shared artists, then the era.
+    private static func similarity(_ a: Features, _ b: Features) -> Double {
+        var s = 0.0
+        if !a.genres.isDisjoint(with: b.genres) {
+            s += 1.0
+        } else if !a.words.isDisjoint(with: b.words) {
+            s += 0.55
+        }
+        if a.artist == b.artist || !a.names.isDisjoint(with: b.names) { s += 0.5 }
+        if let ya = a.year, let yb = b.year, ya > 0, yb > 0 {
+            s += 0.35 * max(0, 1 - Double(abs(ya - yb)) / 12)
+        }
+        return s
+    }
+
+    /// Orders songs so each one fits the one before it, still random and varied (liked songs a bit
+    /// earlier, recently played later) and never the same artist twice in a row when avoidable.
+    static func flow(_ tracks: [Track], _ taste: Taste, before: Track?) -> [Track] {
+        guard tracks.count > 2 else { return order(tracks, taste, before: before) }
+        var pool = tracks.map { (t: $0, f: features($0), w: weight($0.id, taste)) }
+        var out: [Track] = []
+        out.reserveCapacity(pool.count)
+        var prev = before.map(features)
+        var prev2: String?
+        while !pool.isEmpty {
+            // big lists: look at a random handful each step (fast, and keeps it surprising)
+            let sample = pool.count <= 80 ? Array(pool.indices) : Array(pool.indices.shuffled().prefix(80))
+            var best = sample[0]
+            var bestScore = -1.0
+            for i in sample {
+                let c = pool[i]
+                var score = draw(c.w)
+                if let p = prev {
+                    score *= 0.25 + similarity(p, c.f)
+                    if c.f.artist == p.artist { score *= 0.05 }
+                }
+                if let a2 = prev2, c.f.artist == a2 { score *= 0.3 }
+                if score > bestScore {
+                    bestScore = score
+                    best = i
+                }
+            }
+            let pick = pool.remove(at: best)
+            prev2 = prev?.artist
+            prev = pick.f
+            out.append(pick.t)
+        }
+        return out
+    }
+
+    /// Puts each recommended song in the gap whose neighbours it fits best (spread out, not next to
+    /// the same artist).
+    static func fitIn(_ list: [Track], _ recs: [Track], before: Track?) -> [Track] {
+        guard !list.isEmpty, !recs.isEmpty else { return list + recs }
+        let lf = list.map(features)
+        let bf = before.map(features)
+        var used = Set<Int>()
+        var slots: [Int: [Track]] = [:]
+        let spaced = list.count >= recs.count * 2
+        for r in recs {
+            let rf = features(r)
+            var best = -1
+            var bestScore = -Double.infinity
+            for g in 0...list.count {
+                if used.contains(g) { continue }
+                if spaced && (used.contains(g - 1) || used.contains(g + 1)) { continue }
+                let left = g == 0 ? bf : lf[g - 1]
+                let right = g < list.count ? lf[g] : nil
+                var s = Double.random(in: 0..<0.3)
+                if let l = left {
+                    s += similarity(l, rf)
+                    if l.artist == rf.artist { s -= 0.8 }
+                }
+                if let rt = right {
+                    s += similarity(rf, rt)
+                    if rt.artist == rf.artist { s -= 0.8 }
+                }
+                if s > bestScore {
+                    bestScore = s
+                    best = g
+                }
+            }
+            if best < 0 { best = list.count }
+            used.insert(best)
+            slots[best, default: []].append(r)
+        }
+        var out: [Track] = []
+        out.reserveCapacity(list.count + recs.count)
+        for g in 0...list.count {
+            out += slots[g] ?? []
+            if g < list.count { out.append(list[g]) }
+        }
+        return out
     }
 
     /// How many new songs to mix into a list: one for one in short lists, else one for every two.
