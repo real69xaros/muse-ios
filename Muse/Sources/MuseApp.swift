@@ -12,7 +12,8 @@ struct MuseApp: App {
         L10n.lang = L10n.initial()
         _store = StateObject(wrappedValue: Store())
         _player = StateObject(wrappedValue: Player())
-        // dark, Muse-coloured bars everywhere
+        // iOS 26+: the system's Liquid Glass bars. Before that: dark, Muse-coloured bars.
+        guard !Native.glass else { return }
         let nav = UINavigationBarAppearance()
         nav.configureWithTransparentBackground()
         nav.titleTextAttributes = [.foregroundColor: UIColor.white]
@@ -83,11 +84,12 @@ struct RootView: View {
             if let t = store.toast {
                 Text(t)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(Color.white))
-                    .shadow(radius: 10)
+                    .foregroundColor(Native.glass ? .white : .black)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 11)
+                    .background { if !Native.glass { Capsule().fill(Color.white) } }
+                    .modifier(GlassToast())
+                    .shadow(color: .black.opacity(Native.glass ? 0.15 : 0.3), radius: 10)
                     .padding(.top, 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .id(t)
@@ -103,30 +105,7 @@ struct MainView: View {
     @EnvironmentObject var router: Router
 
     var body: some View {
-        TabView(selection: $router.tab) {
-            NavigationStack(path: $router.home) {
-                HomeView().navigationDestination(for: Route.self) { RouteView(route: $0) }
-            }
-            .tabItem { Label(tr("Αρχική"), systemImage: "house.fill") }
-            .tag(Tab.home)
-
-            NavigationStack(path: $router.search) {
-                SearchView().navigationDestination(for: Route.self) { RouteView(route: $0) }
-            }
-            .tabItem { Label(tr("Αναζήτηση"), systemImage: "magnifyingglass") }
-            .tag(Tab.search)
-
-            NavigationStack(path: $router.library) {
-                LibraryView().navigationDestination(for: Route.self) { RouteView(route: $0) }
-            }
-            .tabItem { Label(tr("Η βιβλιοθήκη σου"), systemImage: "books.vertical.fill") }
-            .tag(Tab.library)
-        }
-        .overlay(alignment: .bottom) {
-            if player.index != nil {
-                MiniPlayer().padding(.bottom, 52)
-            }
-        }
+        tabs
         .overlay(alignment: .top) {
             if store.offline {
                 Label(tr("Είσαι offline"), systemImage: "wifi.slash")
@@ -134,13 +113,80 @@ struct MainView: View {
                     .foregroundColor(.white)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.orange.opacity(0.85)))
+                    .museGlass(tint: Color.orange.opacity(0.7))
             }
         }
         .fullScreenCover(isPresented: $player.showNowPlaying) { NowPlayingView() }
         .sheet(item: Binding(get: { router.addToPlaylist.map { IdList(ids: $0) } }, set: { router.addToPlaylist = $0?.ids })) { l in
             AddToPlaylistSheet(ids: l.ids)
         }
+    }
+}
+
+extension MainView {
+    private var homeStack: some View {
+        NavigationStack(path: $router.home) {
+            HomeView().navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+    }
+
+    private var searchStack: some View {
+        NavigationStack(path: $router.search) {
+            SearchView().navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+    }
+
+    private var libraryStack: some View {
+        NavigationStack(path: $router.library) {
+            LibraryView().navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+    }
+
+    /// iOS 26+: Liquid Glass tab bar that shrinks while scrolling, a separate search button, and the
+    /// player docked above the tab bar like Apple Music. Older iOS: the classic tab bar + mini player.
+    @ViewBuilder
+    var tabs: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            TabView(selection: $router.tab) {
+                SwiftUI.Tab(tr("Αρχική"), systemImage: "house.fill", value: Tab.home) { homeStack }
+                SwiftUI.Tab(tr("Η βιβλιοθήκη σου"), systemImage: "books.vertical.fill", value: Tab.library) { libraryStack }
+                SwiftUI.Tab(tr("Αναζήτηση"), systemImage: "magnifyingglass", value: Tab.search, role: .search) { searchStack }
+            }
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .tabViewBottomAccessory { NowPlayingAccessory() }
+        } else {
+            legacyTabs
+        }
+        #else
+        legacyTabs
+        #endif
+    }
+
+    private var legacyTabs: some View {
+        TabView(selection: $router.tab) {
+            homeStack
+                .tabItem { Label(tr("Αρχική"), systemImage: "house.fill") }
+                .tag(Tab.home)
+            searchStack
+                .tabItem { Label(tr("Αναζήτηση"), systemImage: "magnifyingglass") }
+                .tag(Tab.search)
+            libraryStack
+                .tabItem { Label(tr("Η βιβλιοθήκη σου"), systemImage: "books.vertical.fill") }
+                .tag(Tab.library)
+        }
+        .overlay(alignment: .bottom) {
+            if player.index != nil {
+                MiniPlayer().padding(.bottom, 52)
+            }
+        }
+    }
+}
+
+/// The toast on a glass capsule (iOS 26+).
+private struct GlassToast: ViewModifier {
+    func body(content: Content) -> some View {
+        if Native.glass { content.museGlass() } else { content }
     }
 }
 

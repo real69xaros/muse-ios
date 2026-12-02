@@ -222,7 +222,11 @@ struct Chip: View {
 struct PlayerInset: ViewModifier {
     @EnvironmentObject var player: Player
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom) { Color.clear.frame(height: player.index != nil ? 70 : 0) }
+        if Native.glass {
+            content
+        } else {
+            content.safeAreaInset(edge: .bottom) { Color.clear.frame(height: player.index != nil ? 70 : 0) }
+        }
     }
 }
 

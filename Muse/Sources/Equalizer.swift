@@ -120,6 +120,16 @@ final class Equalizer: ObservableObject {
             unprepare: eqTapUnprepare,
             process: eqTapProcess
         )
+        // the iOS 26 SDK hands the tap back as a managed object; older SDKs as Unmanaged
+        #if compiler(>=6.2)
+        var tap: MTAudioProcessingTap?
+        let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
+        guard err == noErr, let tap else {
+            ctx.release()
+            return nil
+        }
+        return tap
+        #else
         var tap: Unmanaged<MTAudioProcessingTap>?
         let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
         guard err == noErr, let tap else {
@@ -127,6 +137,7 @@ final class Equalizer: ObservableObject {
             return nil
         }
         return tap.takeRetainedValue()
+        #endif
     }
 }
 

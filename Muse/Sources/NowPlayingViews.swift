@@ -22,10 +22,14 @@ struct MiniPlayer: View {
                     Button { store.toggleLike(t.id) } label: {
                         Image(systemName: store.isLiked(t.id) ? "heart.fill" : "heart").font(.title3)
                             .foregroundColor(store.isLiked(t.id) ? Theme.accent2 : .white)
+                            .symbolBounce(store.isLiked(t.id))
                     }
+                    .haptic(store.isLiked(t.id))
                     Button { player.toggle() } label: {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).foregroundColor(.white).frame(width: 34)
+                            .symbolMorph()
                     }
+                    .haptic(player.isPlaying)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -44,6 +48,57 @@ struct MiniPlayer: View {
         }
     }
 }
+
+/// iOS 26+: the player docked on the Liquid Glass tab bar (like Apple Music). It stays there with
+/// "Nothing playing" when nothing plays; when the tab bar shrinks while scrolling it goes inline.
+#if compiler(>=6.2)
+@available(iOS 26, *)
+struct NowPlayingAccessory: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let t = player.current {
+                Cover(path: t.coverUrl, seed: t.albumKey, size: 32, corner: 7)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(t.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.title3)
+                        .symbolMorph()
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .haptic(player.isPlaying)
+                if placement != .inline {
+                    Button { player.next() } label: {
+                        Image(systemName: "forward.fill").font(.title3).frame(width: 34, height: 34).contentShape(Rectangle())
+                    }
+                    .haptic(player.index)
+                }
+            } else {
+                Image("Logo").resizable().scaledToFit().frame(width: 26, height: 26)
+                Text(tr("Δεν παίζει τίποτα")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+            }
+        }
+        .foregroundStyle(.primary)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+        .onTapGesture { if player.current != nil { player.showNowPlaying = true } }
+        .gesture(DragGesture(minimumDistance: 30).onEnded { v in
+            guard player.current != nil else { return }
+            if v.translation.width < -50 { player.next() } else if v.translation.width > 50 { player.previous() } else if v.translation.height < -30 { player.showNowPlaying = true }
+        })
+    }
+}
+#endif
 
 /// The mini player's thin progress line (the only part of it that follows every tick).
 private struct MiniProgress: View {
@@ -116,7 +171,10 @@ struct NowPlayingView: View {
         let w = UIScreen.main.bounds.width - 48
         VStack(spacing: 0) {
             HStack {
-                Button { player.showNowPlaying = false } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)) }
+                Button { player.showNowPlaying = false } label: {
+                    Image(systemName: "chevron.down").font(.body.weight(.semibold)).glassCircle(size: 40)
+                }
+                .buttonStyle(.pressable)
                 Spacer()
                 VStack(spacing: 2) {
                     Text(tr("ΠΑΙΖΕΙ ΑΠΟ")).font(.caption2.weight(.semibold)).foregroundColor(.white.opacity(0.7))
@@ -125,7 +183,7 @@ struct NowPlayingView: View {
                 Spacer()
                 Menu {
                     TrackActions(track: t)
-                } label: { Image(systemName: "ellipsis").font(.title3.weight(.semibold)).frame(width: 30, height: 30) }
+                } label: { Image(systemName: "ellipsis").font(.body.weight(.semibold)).glassCircle(size: 40) }
             }
             .foregroundColor(.white)
             .padding(.horizontal, 24)
@@ -158,7 +216,9 @@ struct NowPlayingView: View {
                 Button { store.toggleLike(t.id) } label: {
                     Image(systemName: store.isLiked(t.id) ? "heart.fill" : "heart").font(.title)
                         .foregroundColor(store.isLiked(t.id) ? Theme.accent2 : .white)
+                        .symbolBounce(store.isLiked(t.id))
                 }
+                .haptic(store.isLiked(t.id), impact: true)
             }
             .padding(.horizontal, 24)
 
@@ -173,9 +233,12 @@ struct NowPlayingView: View {
                         .overlay(alignment: .topTrailing) {
                             if player.shuffle == .smart { Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.accent2).offset(x: 7, y: -6) }
                         }
+                        .symbolBounce(player.shuffle.rawValue)
                 }
+                .haptic(player.shuffle.rawValue)
                 Spacer()
-                Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 30)) }
+                Button { player.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 30)).frame(width: 56, height: 56).contentShape(Rectangle()) }
+                    .buttonStyle(.pressable)
                 Spacer()
                 Button { player.toggle() } label: {
                     ZStack {
@@ -184,16 +247,23 @@ struct NowPlayingView: View {
                             ProgressView().tint(.black)
                         } else {
                             Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 30)).foregroundColor(.black)
+                                .symbolMorph()
                         }
                     }
                 }
+                .buttonStyle(PressableStyle(scale: 0.92))
+                .haptic(player.isPlaying, impact: true)
                 Spacer()
-                Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 30)) }
+                Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 30)).frame(width: 56, height: 56).contentShape(Rectangle()) }
+                    .buttonStyle(.pressable)
+                    .haptic(player.index)
                 Spacer()
                 Button { player.cycleRepeat() } label: {
                     Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat").font(.title3.weight(.semibold))
                         .foregroundColor(player.repeatMode == .off ? .white.opacity(0.75) : Theme.accent2)
+                        .symbolMorph()
                 }
+                .haptic(player.repeatMode.rawValue)
             }
             .foregroundColor(.white)
             .padding(.horizontal, 28)
@@ -222,7 +292,10 @@ struct NowPlayingView: View {
                 Button { sheet = .queue } label: { Image(systemName: "list.bullet").font(.title3) }
             }
             .foregroundColor(.white)
-            .padding(.horizontal, 34)
+            .padding(.horizontal, 22)
+            .frame(height: 52)
+            .museGlass()
+            .padding(.horizontal, 24)
             .padding(.top, 22)
             .padding(.bottom, 16)
         }

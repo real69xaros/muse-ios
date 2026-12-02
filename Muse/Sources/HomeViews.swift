@@ -223,7 +223,7 @@ struct SearchView: View {
             }
         }
         .navigationTitle(tr("Αναζήτηση"))
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: tr("Τι θέλεις να ακούσεις;"))
+        .searchable(text: $query, placement: Native.glass ? .automatic : .navigationBarDrawer(displayMode: .always), prompt: tr("Τι θέλεις να ακούσεις;"))
         .autocorrectionDisabled()
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
