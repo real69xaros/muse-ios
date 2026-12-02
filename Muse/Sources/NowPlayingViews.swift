@@ -83,7 +83,7 @@ struct NowPlayingView: View {
     @State private var drag: CGFloat = 0
 
     enum NPSheet: String, Identifiable {
-        case lyrics, queue
+        case lyrics, queue, eq
         var id: String { rawValue }
     }
 
@@ -106,6 +106,7 @@ struct NowPlayingView: View {
             switch s {
             case .lyrics: LyricsView()
             case .queue: QueueView()
+            case .eq: EqualizerView()
             }
         }
     }
@@ -201,6 +202,8 @@ struct NowPlayingView: View {
             HStack {
                 Button { sheet = .lyrics } label: { Image(systemName: "quote.bubble").font(.title3) }
                 Spacer()
+                EQButton { sheet = .eq }
+                Spacer()
                 AirPlayButton().frame(width: 40, height: 40)
                 Spacer()
                 Menu {
@@ -222,6 +225,19 @@ struct NowPlayingView: View {
             .padding(.horizontal, 34)
             .padding(.top, 22)
             .padding(.bottom, 16)
+        }
+    }
+}
+
+/// Opens the equalizer; coloured while it is on.
+private struct EQButton: View {
+    @ObservedObject private var eq = Equalizer.shared
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "slider.vertical.3").font(.title3)
+                .foregroundColor(eq.enabled ? Theme.accent2 : .white)
         }
     }
 }

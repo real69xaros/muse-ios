@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var confirmClear = false
     @State private var checking = false
     @State private var cacheCleared = false
+    @State private var showEQ = false
+    @ObservedObject private var eq = Equalizer.shared
 
     var body: some View {
         Form {
@@ -120,6 +122,18 @@ struct SettingsView: View {
                     ForEach(L10n.languages, id: \.code) { l in Text(l.name).tag(l.code) }
                 }
             }
+
+            // ---------- sound ----------
+            Section(tr("Ήχος")) {
+                Button { showEQ = true } label: {
+                    HStack {
+                        Label("Equalizer", systemImage: "slider.vertical.3")
+                        Spacer()
+                        Text(eq.enabled ? eq.presetName : tr("Ανενεργό")).foregroundColor(Theme.muted)
+                    }
+                }
+            }
+            .sheet(isPresented: $showEQ) { EqualizerView() }
 
             // ---------- downloads ----------
             Section(tr("Λήψεις & offline")) {

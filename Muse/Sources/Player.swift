@@ -335,6 +335,7 @@ final class Player: ObservableObject {
         duration = t.duration
         let item = AVPlayerItem(url: url)
         item.preferredForwardBufferDuration = 30
+        Equalizer.attach(to: item)
         if let o = endObserver { NotificationCenter.default.removeObserver(o) }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.ended() }
