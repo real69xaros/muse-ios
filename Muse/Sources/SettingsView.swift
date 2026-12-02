@@ -14,6 +14,12 @@ struct SettingsView: View {
     @State private var showEQ = false
     @ObservedObject private var eq = Equalizer.shared
 
+    /// The sideloading store on this phone: SideStore if installed, else AltStore (same source format).
+    private var sideStore: (name: String, scheme: String) {
+        if let u = URL(string: "sidestore://"), UIApplication.shared.canOpenURL(u) { return ("SideStore", "sidestore") }
+        return ("AltStore", "altstore")
+    }
+
     var body: some View {
         Form {
             // ---------- account ----------
@@ -64,8 +70,8 @@ struct SettingsView: View {
                         Label(tr("Νέα έκδοση \(u.version)"), systemImage: "arrow.down.app.fill").font(.headline).foregroundColor(Theme.accent2)
                         if let n = u.notes, !n.isEmpty { Text(n).font(.subheadline).foregroundColor(Theme.muted) }
                     }
-                    if let src = u.altstore, let url = URL(string: "altstore://source?url=" + enc(src)) {
-                        Button { openURL(url) } label: { Label(tr("Ενημέρωση με AltStore"), systemImage: "square.and.arrow.down") }
+                    if let src = u.altstore, let url = URL(string: sideStore.scheme + "://source?url=" + enc(src)) {
+                        Button { openURL(url) } label: { Label(tr("Ενημέρωση με \(sideStore.name)"), systemImage: "square.and.arrow.down") }
                     }
                     if let url = URL(string: API.shared.urlString(u.url)) {
                         Button { openURL(url) } label: { Label(tr("Λήψη του .ipa"), systemImage: "arrow.down.circle") }
@@ -87,7 +93,7 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(checking)
-                Text(tr("Με το AltStore οι νέες εκδόσεις εγκαθίστανται μόνες τους: πρόσθεσε μία φορά την πηγή του Muse από το κουμπί «Ενημέρωση με AltStore».")).font(.footnote).foregroundColor(Theme.muted)
+                Text(tr("Με το SideStore ή το AltStore οι νέες εκδόσεις εγκαθίστανται μόνες τους: πρόσθεσε μία φορά την πηγή του Muse από το κουμπί «Ενημέρωση με…».")).font(.footnote).foregroundColor(Theme.muted)
             }
 
             // ---------- appearance ----------
