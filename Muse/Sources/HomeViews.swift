@@ -8,6 +8,8 @@ struct HomeView: View {
     // shelves that walk the whole library: computed once per library / plays / day, not per render
     @State private var topArtistsMemo = Memo<[Artist]>()
     @State private var rediscoverMemo = Memo<[Album]>()
+    @State private var showRewind = false
+    private let rewindYear = Calendar.current.component(.year, from: Date())
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())
@@ -91,6 +93,11 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if store.rewindEnabled {
+                    RewindBanner(year: rewindYear) { showRewind = true }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(quick) { q in QuickCard(item: q) }
                 }
@@ -138,6 +145,9 @@ struct HomeView: View {
         .refreshable { await store.loadLibrary() }
         .playerInset()
         .navigationBarHidden(true)
+        .fullScreenCover(isPresented: $showRewind) {
+            RewindView(year: rewindYear).environmentObject(store).environmentObject(player)
+        }
     }
 }
 
