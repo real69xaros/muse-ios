@@ -9,7 +9,7 @@ struct HomeView: View {
     @State private var topArtistsMemo = Memo<[Artist]>()
     @State private var rediscoverMemo = Memo<[Album]>()
     @State private var showRewind = false
-    private let rewindYear = Calendar.current.component(.year, from: Date())
+    private let rewindYear = Store.rewindYear()
 
     private var greeting: String {
         let h = Calendar.current.component(.hour, from: Date())

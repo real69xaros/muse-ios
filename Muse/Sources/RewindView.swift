@@ -1,14 +1,23 @@
 import SwiftUI
+import UIKit
+import CoreText
 
 /* ---------------- Muse Rewind: the year in music, as stories ---------------- */
 
 extension Store {
-    /// Rewind counts listens from its launch day on: each year's Rewind starts here at the earliest.
-    static let rewindSince = "2026-12-02"
+    /// Rewind Y covers 1 December of Y-1 up to 30 November of Y and comes out on 1 December Y
+    /// (the server's period=rewind). Until then the latest one out is last year's.
+    static func rewindYear(_ d: Date = Date()) -> Int {
+        let c = Calendar.current.dateComponents([.year, .month], from: d)
+        let y = c.year ?? 2026
+        return c.month == 12 ? y : y - 1
+    }
 
-    /// Muse Rewind is still in testing: only the owner's account sees it.
+    /// Everyone sees Rewind during December (1 Dec - 1 Jan), every year; the owner's account always (for testing).
     var rewindEnabled: Bool {
-        user?.email.trimmingCharacters(in: .whitespaces).lowercased() == "owner@usemuse.space"
+        guard let u = user else { return false }
+        if Calendar.current.component(.month, from: Date()) == 12 { return true }
+        return u.email.trimmingCharacters(in: .whitespaces).lowercased() == "owner@usemuse.space"
     }
 }
 
@@ -130,17 +139,59 @@ private enum RW {
 
     static func hour(_ h: Int) -> String { String(format: "%02d:00", h) }
 
-    static let palettes: [[Color]] = [
-        [Color(hex: "#FF3CAC"), Color(hex: "#784BA0"), Color(hex: "#2B86C5")],
-        [Color(hex: "#F7971E"), Color(hex: "#FF4E50"), Color(hex: "#8E2DE2")],
-        [Color(hex: "#00C9FF"), Color(hex: "#3F2B96"), Color(hex: "#0F0C29")],
-        [Color(hex: "#C6FF00"), Color(hex: "#00B09B"), Color(hex: "#0B3D2E")],
-        [Color(hex: "#FF0080"), Color(hex: "#FF8C00"), Color(hex: "#40000A")],
-        [Color(hex: "#A18CD1"), Color(hex: "#FBC2EB"), Color(hex: "#3A1C71")],
-        [Color(hex: "#43E97B"), Color(hex: "#38F9D7"), Color(hex: "#0A2342")],
-        [Color(hex: "#FDC830"), Color(hex: "#F37335"), Color(hex: "#2C0A3A")],
-    ]
+    /// Deterministic 0..1 noise (same as the PC app).
+    static func rand(_ seed: Int, _ i: Int, _ k: Int) -> Double {
+        var x = UInt32(truncatingIfNeeded: seed) &* 0x9E37_79B1 ^ UInt32(truncatingIfNeeded: i) &* 0x85EB_CA77 ^ UInt32(truncatingIfNeeded: k) &* 0xC2B2_AE3D ^ 0x2545_F491
+        x ^= x >> 15
+        x = x &* 0x2C1B_3C6D
+        x ^= x >> 12
+        x = x &* 0x297A_2D39
+        x ^= x >> 15
+        return Double(x & 0xFF_FFFF) / 16_777_216.0
+    }
 }
+
+/// Rewind's artwork (bundled WebP) and font (Manrope).
+enum RWArt {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func image(_ name: String) -> UIImage? {
+        if let i = cache.object(forKey: name as NSString) { return i }
+        guard let p = Bundle.main.path(forResource: name, ofType: "webp"), let i = UIImage(contentsOfFile: p) else { return nil }
+        cache.setObject(i, forKey: name as NSString)
+        return i
+    }
+
+    static let fontsRegistered: Bool = {
+        for n in ["Manrope-ExtraBold", "Manrope-Bold", "Manrope-SemiBold", "Manrope-Medium"] {
+            if let u = Bundle.main.url(forResource: n, withExtension: "ttf") {
+                CTFontManagerRegisterFontsForURL(u as CFURL, .process, nil)
+            }
+        }
+        return true
+    }()
+}
+
+private enum RWWeight: String {
+    case extraBold = "Manrope-ExtraBold", bold = "Manrope-Bold", semi = "Manrope-SemiBold", medium = "Manrope-Medium"
+}
+
+private func rwFont(_ size: CGFloat, _ w: RWWeight = .extraBold) -> Font {
+    _ = RWArt.fontsRegistered
+    return .custom(w.rawValue, fixedSize: size)
+}
+
+/// Rewind text: Manrope, tighter tracking on big type, wraps instead of being cut.
+private func RT(_ s: String, _ size: CGFloat, _ w: RWWeight = .extraBold, color: Color = .white, lines: Int = 3) -> some View {
+    Text(s)
+        .font(rwFont(size, w))
+        .kerning(size >= 40 ? -0.035 * size : (size >= 22 ? -0.015 * size : 0))
+        .foregroundColor(color)
+        .lineLimit(lines)
+        .minimumScaleFactor(0.6)
+}
+
+private let easeA = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.76)
 
 /// A number that counts up when it appears.
 private struct CountUp: View, Animatable {
@@ -152,37 +203,158 @@ private struct CountUp: View, Animatable {
     var body: some View { Text(RW.num(Int(value.rounded()))) }
 }
 
-/// Slowly drifting gradient behind every story.
-private struct RewindBackground: View {
-    let colors: [Color]
-    @State private var drift = false
+/* ---------------- look: art, sparkles, motion ---------------- */
 
-    var body: some View {
-        ZStack {
-            LinearGradient(colors: colors, startPoint: drift ? .topLeading : .top, endPoint: drift ? .bottomTrailing : .bottom)
-            Circle()
-                .fill(colors.first?.opacity(0.55) ?? .clear)
-                .frame(width: 420)
-                .blur(radius: 90)
-                .offset(x: drift ? 120 : -140, y: drift ? -260 : -120)
-            Circle()
-                .fill((colors.dropFirst().first ?? .clear).opacity(0.5))
-                .frame(width: 360)
-                .blur(radius: 90)
-                .offset(x: drift ? -130 : 150, y: drift ? 300 : 180)
-        }
-        .ignoresSafeArea()
-        .onAppear {
-            withAnimation(.easeInOut(duration: 7).repeatForever(autoreverses: true)) { drift = true }
-        }
+private enum RewindPage: Int, Hashable {
+    case intro, minutes, first, genres, topArtist, artists, topSong, songs, albums, habits, days, persona, summary
+
+    var art: String { String(format: "rw_%02d", rawValue + 1) }
+
+    var accent: Color {
+        let a = ["#FF5EC4", "#FF9A2E", "#2CE3FF", "#9EE85A", "#FF3B9A", "#F3A8DC", "#5CF595", "#FFD447", "#66BEFF", "#8B6BFF", "#FF6A3D", "#F07062", "#965CD6"]
+        return Color(hex: a[rawValue])
     }
 }
 
-/* ---------------- pages ---------------- */
+/// The story's artwork: zooms in as it opens, then drifts slowly (Ken Burns), under a veil that keeps text readable.
+private struct RewindArt: View {
+    let page: RewindPage
+    @State private var start = Date()
 
-private enum RewindPage: Hashable {
-    case intro, minutes, first, genres, topArtist, artists, topSong, songs, albums, habits, days, persona, summary
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Color(hex: "#07060B")
+                if let ui = RWArt.image(page.art) {
+                    TimelineView(.animation) { tl in
+                        let t = tl.date.timeIntervalSince(start)
+                        let k = (sin(t / 8 - 1.57) + 1) / 2
+                        let e = 1 - pow(1 - min(max(t / 1.8, 0), 1), 4)
+                        Image(uiImage: ui)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: g.size.width, height: g.size.height)
+                            .scaleEffect(CGFloat(1.06 + 0.07 * k + (1 - e) * 0.22))
+                            .offset(x: CGFloat(k - 0.5) * g.size.width * 0.035, y: CGFloat(0.5 - k) * g.size.height * 0.02 + CGFloat(1 - e) * 40)
+                            .opacity(0.25 + 0.75 * e)
+                    }
+                }
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.62), location: 0),
+                        .init(color: .black.opacity(0.28), location: 0.2),
+                        .init(color: .black.opacity(0.34), location: 0.55),
+                        .init(color: .black.opacity(0.78), location: 1),
+                    ],
+                    startPoint: .top, endPoint: .bottom
+                )
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
 }
+
+/// Twinkling four-point stars drifting up; they pop in one by one when the story opens.
+private struct Sparkles: View {
+    let accent: Color
+    let seed: Int
+    var count = 20
+    var scale: CGFloat = 1
+    @State private var start = Date()
+
+    var body: some View {
+        TimelineView(.animation) { tl in
+            Canvas { ctx, size in
+                let t = tl.date.timeIntervalSince(start)
+                for i in 0..<count {
+                    let x = RW.rand(seed, i, 0)
+                    let y0 = RW.rand(seed, i, 1)
+                    let sz = 1.6 + RW.rand(seed, i, 2) * RW.rand(seed, i, 3) * 4.4
+                    let phase = RW.rand(seed, i, 4)
+                    let speed = 0.35 + RW.rand(seed, i, 5) * 0.8
+                    let tinted = RW.rand(seed, i, 6) < 0.34
+                    let delay = RW.rand(seed, i, 7) * 1.4
+                    let born = min(max((t - delay) / 0.6, 0), 1)
+                    if born <= 0 { continue }
+                    let pop = 1 - pow(1 - born, 3)
+                    let tw = 0.5 + 0.5 * sin((t * speed + phase) * 2 * .pi)
+                    let a = (0.15 + 0.65 * tw * tw) * pop
+                    var y = (y0 - t * 0.006 * speed).truncatingRemainder(dividingBy: 1)
+                    if y < 0 { y += 1 }
+                    let c = CGPoint(x: CGFloat(x) * size.width, y: CGFloat(y) * size.height)
+                    let grow: Double = born < 1 ? 0.4 + 1.1 * pop : 1
+                    let r: CGFloat = CGFloat(sz) * scale * CGFloat(0.65 + 0.35 * tw) * CGFloat(grow)
+                    let col = tinted ? accent : Color.white
+                    let g: CGFloat = r * 2.6
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: c.x - g, y: c.y - g, width: g * 2, height: g * 2)),
+                        with: .radialGradient(Gradient(colors: [col.opacity(a * 0.35), .clear]), center: c, startRadius: 0, endRadius: g)
+                    )
+                    var star = Path()
+                    star.move(to: CGPoint(x: c.x, y: c.y - r))
+                    star.addQuadCurve(to: CGPoint(x: c.x + r, y: c.y), control: c)
+                    star.addQuadCurve(to: CGPoint(x: c.x, y: c.y + r), control: c)
+                    star.addQuadCurve(to: CGPoint(x: c.x - r, y: c.y), control: c)
+                    star.addQuadCurve(to: CGPoint(x: c.x, y: c.y - r), control: c)
+                    star.closeSubpath()
+                    ctx.fill(star, with: .color(col.opacity(a)))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Flies content into place: grows, sharpens and slides in (from below, or from the side).
+private struct Rise: ViewModifier {
+    let shown: Bool
+    let delay: Double
+    var dx: CGFloat = 0
+    var dy: CGFloat = 26
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.9)
+            .blur(radius: shown ? 0 : 8)
+            .offset(x: shown ? 0 : dx, y: shown ? 0 : dy)
+            .animation(easeA.delay(delay), value: shown)
+    }
+}
+
+/// Keeps something gently floating once it has landed.
+private struct Floaty: ViewModifier {
+    var amp: CGFloat = 7
+    var period: Double = 3.4
+    var tilt: Double = 2
+    @State private var up = false
+    func body(content: Content) -> some View {
+        content
+            .offset(y: up ? -amp : amp)
+            .rotationEffect(.degrees(up ? -tilt : tilt))
+            .onAppear { withAnimation(.easeInOut(duration: period / 2).repeatForever(autoreverses: true)) { up = true } }
+    }
+}
+
+/// Soft breathing glow behind a hero element.
+private struct Glow: View {
+    let color: Color
+    let size: CGFloat
+    @State private var on = false
+    var body: some View {
+        Circle()
+            .fill(RadialGradient(colors: [color, .clear], center: .center, startRadius: 0, endRadius: size / 2))
+            .frame(width: size, height: size)
+            .scaleEffect(on ? 1.1 : 0.75)
+            .opacity(0.55)
+            .allowsHitTesting(false)
+            .onAppear { withAnimation(.easeInOut(duration: 2.6).repeatForever(autoreverses: true)) { on = true } }
+    }
+}
+
+/* ---------------- stories ---------------- */
 
 struct RewindView: View {
     let year: Int
@@ -216,33 +388,36 @@ struct RewindView: View {
         ZStack {
             if let s = stats, !pages.isEmpty {
                 let page = pages[min(index, pages.count - 1)]
-                RewindBackground(colors: RW.palettes[index % RW.palettes.count])
-                    .id("bg\(index)")
-                    .transition(.opacity)
+                ZStack {
+                    RewindArt(page: page)
+                    Sparkles(accent: page.accent, seed: index + 3)
+                }
+                .id("bg\(index)")
+                .transition(.opacity)
                 RewindPageView(page: page, stats: s, year: year, playTop: playTop)
                     .id(index)
-                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 1.04)), removal: .opacity))
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: 24)), removal: .opacity.combined(with: .offset(x: -24))))
                     .padding(.top, 70)
                     .padding(.bottom, 30)
                 tapZones
-                chrome
+                chrome(accent: page.accent)
             } else {
-                RewindBackground(colors: RW.palettes[0])
+                RewindArt(page: .intro)
+                Sparkles(accent: RewindPage.intro.accent, seed: 1)
                 VStack(spacing: 16) {
                     if failed || stats != nil {
-                        Text(failed ? "Δεν φόρτωσε το Rewind" : "Άκου λίγη ακόμα μουσική και ξαναέλα")
-                            .font(.title3.weight(.bold)).multilineTextAlignment(.center)
+                        RT(failed ? "Δεν φόρτωσε το Rewind" : "Άκου λίγη ακόμα μουσική και ξαναέλα", 22).multilineTextAlignment(.center)
                         Button("Κλείσιμο") { dismiss() }.buttonStyle(.borderedProminent).tint(.white).foregroundColor(.black)
                     } else {
                         ProgressView().tint(.white).scaleEffect(1.4)
-                        Text("Ετοιμάζουμε τη χρονιά σου…").font(.headline)
+                        RT("Ετοιμάζουμε τη χρονιά σου…", 17, .semi)
                     }
                 }
                 .foregroundColor(.white)
                 .padding(30)
             }
         }
-        .animation(.easeInOut(duration: 0.45), value: index)
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.42), value: index)
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .task { await load() }
@@ -251,7 +426,7 @@ struct RewindView: View {
 
     private func load() async {
         do {
-            let s: RewindStats = try await API.shared.get("/me/stats?period=year&year=\(year)&since=\(Store.rewindSince)")
+            let s: RewindStats = try await API.shared.get("/me/stats?period=rewind&year=\(year)")
             withAnimation { stats = s }
         } catch {
             failed = true
@@ -291,14 +466,14 @@ struct RewindView: View {
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in paused = true }.onEnded { _ in paused = false })
     }
 
-    private var chrome: some View {
+    private func chrome(accent: Color) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 4) {
                 ForEach(0..<pages.count, id: \.self) { i in
                     GeometryReader { g in
                         Capsule().fill(Color.white.opacity(0.3))
                             .overlay(alignment: .leading) {
-                                Capsule().fill(Color.white)
+                                Capsule().fill(i == index ? accent : Color.white)
                                     .frame(width: g.size.width * (i < index ? 1 : (i == index ? progress : 0)))
                             }
                     }
@@ -307,7 +482,7 @@ struct RewindView: View {
             }
             HStack {
                 Image("Logo").resizable().scaledToFit().frame(width: 24, height: 24)
-                Text("Muse Rewind \(String(year))").font(.subheadline.weight(.heavy))
+                RT("Muse Rewind \(String(year))", 15, lines: 1)
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.body.weight(.bold)).glassCircle(size: 36)
@@ -337,17 +512,19 @@ private struct RewindPageView: View {
     let playTop: () -> Void
     @State private var shown = false
 
+    private var ac: Color { page.accent }
+
     var body: some View {
         content
             .foregroundColor(.white)
             .padding(.horizontal, 26)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
-                withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.15)) { shown = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { shown = true }
             }
     }
 
-    private func rise(_ delay: Double) -> some ViewModifier { Rise(shown: shown, delay: delay) }
+    private func rise(_ delay: Double, dx: CGFloat = 0, dy: CGFloat = 26) -> Rise { Rise(shown: shown, delay: delay, dx: dx, dy: dy) }
 
     @ViewBuilder private var content: some View {
         switch page {
@@ -356,10 +533,10 @@ private struct RewindPageView: View {
         case .first: first
         case .genres: genres
         case .topArtist: topArtist
-        case .artists: ranked(title: "Οι καλλιτέχνες σου", items: stats.topArtists.prefix(5).map { ($0.label, "\(RW.num(Int($0.minutes ?? 0))) λεπτά", $0.coverUrl, true) })
+        case .artists: ranked(title: "Οι καλλιτέχνες σου", items: stats.topArtists.prefix(5).map { ($0.label, "\(RW.num(Int($0.minutes ?? 0))) λεπτά", $0.coverUrl, true, String?.none) })
         case .topSong: topSong
         case .songs: songs
-        case .albums: ranked(title: "Τα albums της χρονιάς", items: stats.topAlbums.prefix(5).map { ($0.label, $0.artist ?? "", $0.coverUrl, false) })
+        case .albums: ranked(title: "Τα albums της χρονιάς", items: stats.topAlbums.prefix(5).map { ($0.label, $0.artist ?? "", $0.coverUrl, false, String?.none) })
         case .habits: habits
         case .days: days
         case .persona: persona
@@ -369,14 +546,17 @@ private struct RewindPageView: View {
 
     // ---- intro ----
     private var intro: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 18) {
             Spacer()
-            Text("Muse").font(.system(size: 30, weight: .heavy)).modifier(rise(0))
-            Text("REWIND").font(.system(size: 64, weight: .black)).kerning(2).modifier(rise(0.1))
-            Text(String(year)).font(.system(size: 92, weight: .black)).foregroundStyle(.white.opacity(0.9)).modifier(rise(0.2))
-            Text("Η χρονιά σου στη μουσική. Πάμε να τη θυμηθούμε.").font(.title3.weight(.semibold)).multilineTextAlignment(.center).modifier(rise(0.35))
+            RT("Muse", 30).modifier(rise(0, dy: -26))
+            RT("REWIND", 66, lines: 1).modifier(rise(0.12))
+            ZStack {
+                Glow(color: ac, size: 260)
+                RT(String(year), 104, color: ac, lines: 1).modifier(Floaty(amp: 6, period: 3.8, tilt: 0)).modifier(rise(0.26, dy: 60))
+            }
+            RT("Η χρονιά σου στη μουσική. Πάμε να τη θυμηθούμε.", 20, .semi).multilineTextAlignment(.center).modifier(rise(0.35))
             Spacer()
-            Label("Πάτα δεξιά για το επόμενο, κράτα για παύση", systemImage: "hand.tap").font(.footnote).opacity(0.75).modifier(rise(0.6))
+            RT("Πάτα δεξιά για το επόμενο, κράτα για παύση", 13, .medium).opacity(0.75).multilineTextAlignment(.center).modifier(rise(0.6))
         }
     }
 
@@ -384,18 +564,20 @@ private struct RewindPageView: View {
     private var minutes: some View {
         let mins = stats.totals.minutes
         let days = mins / 1440
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 16) {
             Spacer()
-            Text("Φέτος άκουσες").font(.title2.weight(.bold)).modifier(rise(0))
+            RT("Φέτος άκουσες", 24).modifier(rise(0))
             CountUp(value: shown ? mins : 0)
-                .font(.system(size: 78, weight: .black))
+                .font(rwFont(84))
+                .kerning(-0.035 * 84)
+                .foregroundColor(ac)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
                 .animation(.easeOut(duration: 2), value: shown)
-            Text("λεπτά μουσικής").font(.system(size: 34, weight: .heavy)).modifier(rise(0.2))
-            Text(days >= 1 ? "Δηλαδή \(String(format: "%.1f", days)) ολόκληρες μέρες non-stop 🎧" : "Κάθε λεπτό μετράει 🎧")
-                .font(.title3.weight(.semibold)).opacity(0.9).modifier(rise(0.5))
-            HStack(spacing: 14) {
+                .modifier(rise(0.08, dy: 40))
+            RT("λεπτά μουσικής", 34).modifier(rise(0.2))
+            RT(days >= 1 ? "Δηλαδή \(String(format: "%.1f", days)) ολόκληρες μέρες non-stop" : "Κάθε λεπτό μετράει", 19, .semi).opacity(0.9).modifier(rise(0.5))
+            HStack(spacing: 10) {
                 stat(RW.num(stats.totals.streams), "ακροάσεις")
                 stat(RW.num(stats.totals.uniqueTracks), "τραγούδια")
                 stat(RW.num(stats.totals.daysListened), "μέρες")
@@ -408,30 +590,41 @@ private struct RewindPageView: View {
 
     private func stat(_ v: String, _ l: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(v).font(.title2.weight(.black))
-            Text(l).font(.caption.weight(.semibold)).opacity(0.8)
+            RT(v, 22, lines: 1)
+            RT(l, 12, .semi, lines: 1).opacity(0.8)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .museGlass(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.32)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+    }
+
+    private func hero<V: View>(_ size: CGFloat, @ViewBuilder _ v: () -> V) -> some View {
+        ZStack {
+            Glow(color: ac, size: size)
+            v()
+        }
     }
 
     // ---- first song ----
     private var first: some View {
         let f = stats.firstStream
-        return VStack(spacing: 20) {
+        return VStack(spacing: 18) {
             Spacer()
-            Text("Όλα ξεκίνησαν στις \(RW.day(f?.date)) με…").font(.title2.weight(.bold)).multilineTextAlignment(.center).modifier(rise(0))
-            Cover(path: f?.coverUrl, seed: f?.title ?? "first", size: 230, corner: 18, loadSize: 600)
-                .shadow(color: .black.opacity(0.4), radius: 30, y: 16)
-                .rotationEffect(.degrees(shown ? 0 : -8))
-                .modifier(rise(0.15))
+            RT("Όλα ξεκίνησαν στις \(RW.day(f?.date)) με…", 24).multilineTextAlignment(.center).modifier(rise(0))
+            hero(330) {
+                Cover(path: f?.coverUrl, seed: f?.title ?? "first", size: 230, corner: 18, loadSize: 600)
+                    .shadow(color: .black.opacity(0.4), radius: 30, y: 16)
+                    .rotationEffect(.degrees(shown ? 0 : -8))
+                    .modifier(Floaty())
+                    .modifier(rise(0.15, dy: 60))
+            }
             VStack(spacing: 4) {
-                Text(f?.title ?? "").font(.title.weight(.heavy)).multilineTextAlignment(.center)
-                Text(f?.artist ?? "").font(.title3).opacity(0.85)
+                RT(f?.title ?? "", 30, lines: 2).multilineTextAlignment(.center)
+                RT(f?.artist ?? "", 19, .medium, lines: 1).opacity(0.85)
             }
             .modifier(rise(0.35))
-            Text("Το πρώτο τραγούδι της χρονιάς σου").font(.subheadline.weight(.semibold)).opacity(0.75).modifier(rise(0.5))
+            RT("Το πρώτο τραγούδι της χρονιάς σου", 15, .semi, color: ac).modifier(rise(0.5))
             Spacer()
         }
     }
@@ -440,29 +633,29 @@ private struct RewindPageView: View {
     private var genres: some View {
         let g = Array(stats.topGenres.prefix(5))
         let maxShare = g.map { $0.share ?? 0 }.max() ?? 1
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 14) {
             Spacer()
-            Text("Το είδος σου ήταν").font(.title2.weight(.bold)).modifier(rise(0))
-            Text(g.first?.label ?? "").font(.system(size: 52, weight: .black)).minimumScaleFactor(0.5).lineLimit(2).modifier(rise(0.1))
+            RT("Το είδος σου ήταν", 24).modifier(rise(0))
+            RT(g.first?.label ?? "", 52, color: ac, lines: 2).modifier(rise(0.1))
             VStack(spacing: 12) {
                 ForEach(Array(g.enumerated()), id: \.offset) { i, x in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Text(x.label).font(.headline)
+                            RT(x.label, 17, .semi, lines: 1)
                             Spacer()
-                            Text("\(String(format: "%.0f", x.share ?? 0))%").font(.headline.monospacedDigit())
+                            RT("\(String(format: "%.0f", x.share ?? 0))%", 17, .semi, lines: 1)
                         }
                         GeometryReader { geo in
                             Capsule().fill(Color.white.opacity(0.2))
                                 .overlay(alignment: .leading) {
-                                    Capsule().fill(Color.white)
+                                    Capsule().fill(i == 0 ? ac : Color.white)
                                         .frame(width: shown ? geo.size.width * CGFloat((x.share ?? 0) / max(maxShare, 1)) : 0)
-                                        .animation(.spring(response: 0.9, dampingFraction: 0.8).delay(0.3 + Double(i) * 0.12), value: shown)
+                                        .animation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.9).delay(0.3 + Double(i) * 0.11), value: shown)
                                 }
                         }
                         .frame(height: 10)
                     }
-                    .modifier(rise(0.25 + Double(i) * 0.1))
+                    .modifier(rise(0.25 + Double(i) * 0.085, dx: 50, dy: 0))
                 }
             }
             Spacer()
@@ -473,18 +666,22 @@ private struct RewindPageView: View {
     private var topArtist: some View {
         let a = stats.topArtists[0]
         let share = stats.totals.minutes > 0 ? (a.minutes ?? 0) / stats.totals.minutes * 100 : 0
-        return VStack(spacing: 18) {
+        return VStack(spacing: 16) {
             Spacer()
-            Text("Ο καλλιτέχνης σου #1").font(.title2.weight(.bold)).modifier(rise(0))
-            Cover(path: a.coverUrl, seed: a.label, size: 240, circle: true, loadSize: 600)
-                .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 4))
-                .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
-                .scaleEffect(shown ? 1 : 0.6)
-                .modifier(rise(0.1))
-            Text(a.label).font(.system(size: 44, weight: .black)).multilineTextAlignment(.center).minimumScaleFactor(0.5).lineLimit(2).modifier(rise(0.25))
-            Text("\(RW.num(Int(a.minutes ?? 0))) λεπτά · \(RW.num(a.streams ?? 0)) ακροάσεις").font(.title3.weight(.semibold)).modifier(rise(0.4))
+            RT("Ο καλλιτέχνης σου #1", 24).modifier(rise(0))
+            hero(340) {
+                Cover(path: a.coverUrl, seed: a.label, size: 240, circle: true, loadSize: 600)
+                    .overlay(Circle().stroke(ac.opacity(0.9), lineWidth: 4))
+                    .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
+                    .scaleEffect(shown ? 1 : 0.6)
+                    .animation(.spring(response: 0.8, dampingFraction: 0.6), value: shown)
+                    .modifier(Floaty(amp: 6, period: 4, tilt: 0))
+                    .modifier(rise(0.1))
+            }
+            RT(a.label, 42, lines: 2).multilineTextAlignment(.center).modifier(rise(0.25))
+            RT("\(RW.num(Int(a.minutes ?? 0))) λεπτά · \(RW.num(a.streams ?? 0)) ακροάσεις", 19, .semi, color: ac).multilineTextAlignment(.center).modifier(rise(0.4))
             if share >= 1 {
-                Text("Το \(String(format: "%.0f", share))% της χρονιάς σου ήταν δικό του").font(.subheadline.weight(.semibold)).opacity(0.85).modifier(rise(0.55))
+                RT("Το \(String(format: "%.0f", share))% της χρονιάς σου ήταν δικό του", 15, .semi).opacity(0.85).multilineTextAlignment(.center).modifier(rise(0.55))
             }
             Spacer()
         }
@@ -493,43 +690,38 @@ private struct RewindPageView: View {
     // ---- top song ----
     private var topSong: some View {
         let t = stats.topTracks[0]
-        return VStack(spacing: 18) {
+        return VStack(spacing: 16) {
             Spacer()
-            Text("Το τραγούδι σου της χρονιάς").font(.title2.weight(.bold)).modifier(rise(0))
-            Cover(path: t.coverUrl, seed: t.title ?? "top", size: 250, corner: 20, loadSize: 600)
-                .shadow(color: .black.opacity(0.45), radius: 34, y: 18)
-                .rotation3DEffect(.degrees(shown ? 0 : 50), axis: (x: 0, y: 1, z: 0))
-                .modifier(rise(0.1))
+            RT("Το τραγούδι σου της χρονιάς", 24).multilineTextAlignment(.center).modifier(rise(0))
+            hero(350) {
+                Cover(path: t.coverUrl, seed: t.title ?? "top", size: 250, corner: 20, loadSize: 600)
+                    .shadow(color: .black.opacity(0.45), radius: 34, y: 18)
+                    .rotation3DEffect(.degrees(shown ? 0 : 50), axis: (x: 0, y: 1, z: 0))
+                    .animation(easeA.delay(0.1), value: shown)
+                    .modifier(Floaty())
+                    .modifier(rise(0.1))
+            }
             VStack(spacing: 4) {
-                Text(t.title ?? "").font(.system(size: 34, weight: .black)).multilineTextAlignment(.center).minimumScaleFactor(0.6).lineLimit(2)
-                Text(t.artist ?? "").font(.title3).opacity(0.85)
+                RT(t.title ?? "", 32, lines: 2).multilineTextAlignment(.center)
+                RT(t.artist ?? "", 19, .medium, lines: 1).opacity(0.85)
             }
             .modifier(rise(0.3))
-            Text("Το άκουσες \(RW.num(t.streams ?? 0)) φορές 🔁").font(.title3.weight(.bold)).modifier(rise(0.45))
+            RT("Το άκουσες \(RW.num(t.streams ?? 0)) φορές", 19, .bold, color: ac).modifier(rise(0.45))
             Spacer()
         }
     }
 
     private var songs: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             Spacer()
-            Text("Τα top τραγούδια σου").font(.system(size: 32, weight: .black)).modifier(rise(0))
+            RT("Τα top τραγούδια σου", 32, lines: 2).modifier(rise(0))
             ForEach(Array(stats.topTracks.prefix(5).enumerated()), id: \.offset) { i, t in
-                HStack(spacing: 12) {
-                    Text("\(i + 1)").font(.title2.weight(.black)).frame(width: 28)
-                    Cover(path: t.coverUrl, seed: t.title ?? "\(i)", size: 54, corner: 8)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(t.title ?? "").font(.headline).lineLimit(1)
-                        Text(t.artist ?? "").font(.subheadline).opacity(0.8).lineLimit(1)
-                    }
-                    Spacer()
-                    Text("\(t.streams ?? 0)×").font(.subheadline.weight(.bold).monospacedDigit()).opacity(0.85)
-                }
-                .modifier(rise(0.1 + Double(i) * 0.1))
+                rankRow(i, title: t.title ?? "", sub: t.artist ?? "", cover: t.coverUrl, circle: false, trailing: "\(t.streams ?? 0)×")
+                    .modifier(rise(0.12 + Double(i) * 0.085, dx: 70, dy: 0))
             }
             Button(action: playTop) {
                 Label("Παίξε τα τραγούδια σου του \(String(year))", systemImage: "play.fill")
-                    .font(.headline)
+                    .font(rwFont(16, .bold))
                     .foregroundColor(.black)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 14)
@@ -543,21 +735,30 @@ private struct RewindPageView: View {
         }
     }
 
-    private func ranked(title: String, items: [(String, String, String?, Bool)]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func rankRow(_ i: Int, title: String, sub: String, cover: String?, circle: Bool, trailing: String?) -> some View {
+        HStack(spacing: 12) {
+            RT("\(i + 1)", 22, color: i == 0 ? ac : .white, lines: 1).frame(width: 28)
+            Cover(path: cover, seed: title.isEmpty ? "\(i)" : title, size: 56, corner: 8, circle: circle)
+            VStack(alignment: .leading, spacing: 2) {
+                RT(title, 16, .bold, lines: 1)
+                RT(sub, 14, .medium, lines: 1).opacity(0.8)
+            }
             Spacer()
-            Text(title).font(.system(size: 32, weight: .black)).modifier(rise(0))
+            if let trailing { RT(trailing, 14, .semi, lines: 1).opacity(0.85) }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(i == 0 ? 0.38 : 0.24)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(i == 0 ? ac.opacity(0.7) : .clear, lineWidth: 1.5))
+    }
+
+    private func ranked(title: String, items: [(String, String, String?, Bool, String?)]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Spacer()
+            RT(title, 32, lines: 2).modifier(rise(0))
             ForEach(Array(items.enumerated()), id: \.offset) { i, x in
-                HStack(spacing: 12) {
-                    Text("\(i + 1)").font(.title2.weight(.black)).frame(width: 28)
-                    Cover(path: x.2, seed: x.0, size: 58, corner: 8, circle: x.3)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(x.0).font(.headline).lineLimit(1)
-                        Text(x.1).font(.subheadline).opacity(0.8).lineLimit(1)
-                    }
-                    Spacer()
-                }
-                .modifier(rise(0.1 + Double(i) * 0.1))
+                rankRow(i, title: x.0, sub: x.1, cover: x.2, circle: x.3, trailing: x.4)
+                    .modifier(rise(0.12 + Double(i) * 0.085, dx: 70, dy: 0))
             }
             Spacer()
         }
@@ -569,26 +770,26 @@ private struct RewindPageView: View {
         let hours = stats.minutesByHour.count == 24 ? stats.minutesByHour : Array(repeating: 0, count: 24)
         let maxH = max(hours.max() ?? 1, 1)
         let wd = stats.minutesByWeekday
-        let bestDay = wd.indices.max(by: { wd[$0] < wd[$1] }).map { RW.weekdays[$0] }
+        let bestDay = wd.indices.max(by: { wd[$0] < wd[$1] }).flatMap { wd[$0] > 0 ? RW.weekdays[$0] : nil }
         let mood: String = {
             switch h {
-            case 0...4, 22...23: return "Νυχτοπούλι 🌙 Η μουσική σου ζωντανεύει όταν οι άλλοι κοιμούνται."
-            case 5...10: return "Πρωινός τύπος ☀️ Ξεκινάς τη μέρα με μουσική."
-            case 11...16: return "Μεσημεριανό groove 🌤️ Η μουσική σε κρατάει όλη τη μέρα."
-            default: return "Απογευματινό vibe 🌆 Η ώρα σου είναι μετά τη δουλειά."
+            case 0...4, 22...23: return "Νυχτοπούλι. Η μουσική σου ζωντανεύει όταν οι άλλοι κοιμούνται."
+            case 5...10: return "Πρωινός τύπος. Ξεκινάς τη μέρα με μουσική."
+            case 11...16: return "Μεσημεριανό groove. Η μουσική σε κρατάει όλη τη μέρα."
+            default: return "Απογευματινό vibe. Η ώρα σου είναι μετά τη δουλειά."
             }
         }()
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 14) {
             Spacer()
-            Text("Η ώρα σου ήταν").font(.title2.weight(.bold)).modifier(rise(0))
-            Text(RW.hour(h)).font(.system(size: 76, weight: .black)).modifier(rise(0.1))
-            Text(mood).font(.title3.weight(.semibold)).modifier(rise(0.25))
+            RT("Η ώρα σου ήταν", 24).modifier(rise(0))
+            RT(RW.hour(h), 80, color: ac, lines: 1).modifier(rise(0.1, dy: 40))
+            RT(mood, 19, .semi).modifier(rise(0.25))
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(0..<24, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(i == h ? Color.white : Color.white.opacity(0.4))
+                        .fill(i == h ? ac : Color.white.opacity(0.4))
                         .frame(height: shown ? max(3, 110 * CGFloat(hours[i] / maxH)) : 3)
-                        .animation(.spring(response: 0.8, dampingFraction: 0.75).delay(0.3 + Double(i) * 0.02), value: shown)
+                        .animation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.9).delay(0.3 + Double(i) * 0.025), value: shown)
                 }
             }
             .frame(height: 110, alignment: .bottom)
@@ -599,9 +800,9 @@ private struct RewindPageView: View {
                 Spacer()
                 Text("23:00")
             }
-            .font(.caption2.weight(.semibold)).opacity(0.7)
+            .font(rwFont(11, .semi)).opacity(0.7)
             if let d = bestDay {
-                Text("Και η μέρα σου; Η \(d).").font(.title3.weight(.bold)).modifier(rise(0.6))
+                RT("Και η μέρα σου; Η \(d).", 19, .bold).modifier(rise(0.6))
             }
             Spacer()
         }
@@ -611,28 +812,29 @@ private struct RewindPageView: View {
     private var days: some View {
         let m = stats.minutesByMonth
         let bestMonth = m.indices.max(by: { m[$0] < m[$1] }).flatMap { m[$0] > 0 ? RW.months[$0] : nil }
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 16) {
             Spacer()
             if let d = stats.topDay {
-                Text("Η πιο μουσική σου μέρα").font(.title2.weight(.bold)).modifier(rise(0))
-                Text(RW.day(d.date)).font(.system(size: 54, weight: .black)).modifier(rise(0.1))
-                Text("\(RW.num(Int(d.minutes))) λεπτά · \(RW.num(d.streams)) τραγούδια σε μία μέρα").font(.title3.weight(.semibold)).modifier(rise(0.2))
+                RT("Η πιο μουσική σου μέρα", 24).modifier(rise(0))
+                RT(RW.day(d.date), 54, color: ac, lines: 2).modifier(rise(0.1, dy: 40))
+                RT("\(RW.num(Int(d.minutes))) λεπτά · \(RW.num(d.streams)) τραγούδια σε μία μέρα", 19, .semi).modifier(rise(0.2))
             }
             if stats.streak.longest > 1 {
-                HStack(spacing: 12) {
-                    Text("🔥").font(.system(size: 44))
+                HStack(spacing: 14) {
+                    RT("\(stats.streak.longest)", 46, color: ac, lines: 1)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(stats.streak.longest) μέρες στη σειρά").font(.title2.weight(.black))
-                        Text("από \(RW.day(stats.streak.longestFrom)) έως \(RW.day(stats.streak.longestTo))").font(.subheadline).opacity(0.85)
+                        RT("μέρες στη σειρά", 22)
+                        RT("από \(RW.day(stats.streak.longestFrom)) έως \(RW.day(stats.streak.longestTo))", 14, .medium).opacity(0.85)
                     }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .museGlass(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.black.opacity(0.32)))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(ac.opacity(0.6), lineWidth: 1.5))
                 .modifier(rise(0.4))
             }
             if let bm = bestMonth {
-                Text("Ο μήνας σου: \(bm) 📅").font(.title3.weight(.bold)).modifier(rise(0.6))
+                RT("Ο μήνας σου: \(bm)", 19, .bold).modifier(rise(0.6))
             }
             Spacer()
         }
@@ -640,54 +842,58 @@ private struct RewindPageView: View {
 
     // ---- persona ----
     private var persona: some View {
-        let (emoji, name, line) = RewindPersona.pick(stats)
-        return VStack(spacing: 20) {
+        let (sticker, name, line) = RewindPersona.pick(stats)
+        return VStack(spacing: 18) {
             Spacer()
-            Text("Ο μουσικός σου χαρακτήρας").font(.title2.weight(.bold)).modifier(rise(0))
-            Text(emoji).font(.system(size: 110)).scaleEffect(shown ? 1 : 0.2).rotationEffect(.degrees(shown ? 0 : -30)).modifier(rise(0.1))
-            Text(name).font(.system(size: 44, weight: .black)).multilineTextAlignment(.center).modifier(rise(0.25))
-            Text(line).font(.title3.weight(.semibold)).multilineTextAlignment(.center).opacity(0.9).modifier(rise(0.4))
+            RT("Ο μουσικός σου χαρακτήρας", 24).multilineTextAlignment(.center).modifier(rise(0))
+            ZStack {
+                Glow(color: ac, size: 320)
+                Sparkles(accent: ac, seed: 99, count: 14, scale: 0.9).frame(width: 300, height: 300)
+                if let ui = RWArt.image(sticker) {
+                    Image(uiImage: ui)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 230, height: 230)
+                        .modifier(Floaty(amp: 10, period: 3.2, tilt: 3))
+                        .scaleEffect(shown ? 1 : 0.01)
+                        .rotationEffect(.degrees(shown ? 0 : -45))
+                        .opacity(shown ? 1 : 0)
+                        .animation(.spring(response: 0.8, dampingFraction: 0.55).delay(0.15), value: shown)
+                }
+            }
+            RT(name, 42, color: ac, lines: 2).multilineTextAlignment(.center).modifier(rise(0.25))
+            RT(line, 19, .semi, lines: 4).multilineTextAlignment(.center).opacity(0.9).modifier(rise(0.4))
             Spacer()
         }
     }
 }
 
-private struct Rise: ViewModifier {
-    let shown: Bool
-    let delay: Double
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 28)
-            .animation(.spring(response: 0.7, dampingFraction: 0.82).delay(delay), value: shown)
-    }
-}
-
 enum RewindPersona {
+    /// (sticker artwork, title, line)
     static func pick(_ s: RewindStats) -> (String, String, String) {
         let total = max(s.totals.minutes, 1)
         let top = s.topArtists.first
         let topShare = (top?.minutes ?? 0) / total
         let h = s.peakHour ?? 18
         if topShare >= 0.25, let a = top?.label {
-            return ("💜", "Ο Πιστός Fan", "Το \(Int(topShare * 100))% της χρονιάς σου ήταν \(a). Αυτό λέγεται αγάπη.")
+            return ("rw_persona_fan", "Ο Πιστός Fan", "Το \(Int(topShare * 100))% της χρονιάς σου ήταν \(a). Αυτό λέγεται αγάπη.")
         }
         if s.totals.uniqueArtists >= 120 {
-            return ("🧭", "Ο Εξερευνητής", "\(RW.num(s.totals.uniqueArtists)) διαφορετικοί καλλιτέχνες. Δεν σε σταματάει τίποτα.")
+            return ("rw_persona_explorer", "Ο Εξερευνητής", "\(RW.num(s.totals.uniqueArtists)) διαφορετικοί καλλιτέχνες. Δεν σε σταματάει τίποτα.")
         }
         if h >= 22 || h <= 4 {
-            return ("🌙", "Το Νυχτοπούλι", "Οι καλύτερες στιγμές σου με τη μουσική ήταν μετά τα μεσάνυχτα.")
+            return ("rw_persona_night_owl", "Το Νυχτοπούλι", "Οι καλύτερες στιγμές σου με τη μουσική ήταν μετά τα μεσάνυχτα.")
         }
         if s.totals.skips > s.totals.streams / 2 {
-            return ("⏭️", "Ο Ανυπόμονος", "\(RW.num(s.totals.skips)) skips. Ξέρεις ακριβώς τι θέλεις να ακούσεις.")
+            return ("rw_persona_impatient", "Ο Ανυπόμονος", "\(RW.num(s.totals.skips)) skips. Ξέρεις ακριβώς τι θέλεις να ακούσεις.")
         }
         if s.streak.longest >= 30 {
-            return ("🔥", "Ο Ασταμάτητος", "\(s.streak.longest) μέρες στη σειρά με μουσική. Ούτε μία μέρα κενό.")
+            return ("rw_persona_unstoppable", "Ο Ασταμάτητος", "\(s.streak.longest) μέρες στη σειρά με μουσική. Ούτε μία μέρα κενό.")
         }
         if let t = s.topTracks.first, (t.streams ?? 0) >= 60 {
-            return ("🔁", "Ο Repeat Master", "Το \(t.title ?? "αγαπημένο σου") \(RW.num(t.streams ?? 0)) φορές. Και θα το ξανάκουγες.")
+            return ("rw_persona_repeat", "Ο Repeat Master", "Το \(t.title ?? "αγαπημένο σου") \(RW.num(t.streams ?? 0)) φορές. Και θα το ξανάκουγες.")
         }
-        return ("🎧", "Ο Μουσικόφιλος", "Λίγο απ' όλα, πάντα με το σωστό τραγούδι για τη στιγμή.")
+        return ("rw_persona_music_lover", "Ο Μουσικόφιλος", "Λίγο απ' όλα, πάντα με το σωστό τραγούδι για τη στιγμή.")
     }
 }
 
@@ -701,37 +907,44 @@ private struct RewindCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Image("Logo").resizable().scaledToFit().frame(width: 30, height: 30)
-                Text("MUSE REWIND \(String(year))").font(.system(size: 18, weight: .black)).kerning(1)
+                RT("MUSE REWIND \(String(year))", 18, color: Color(hex: "#E9B8FF"), lines: 1)
                 Spacer()
             }
             HStack(alignment: .top, spacing: 14) {
                 Cover(path: stats.topArtists.first?.coverUrl, seed: stats.topArtists.first?.label ?? "a", size: 120, corner: 14)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Λεπτά").font(.caption.weight(.bold)).opacity(0.75)
-                    Text(RW.num(Int(stats.totals.minutes))).font(.system(size: 30, weight: .black))
-                    Text("Είδος").font(.caption.weight(.bold)).opacity(0.75)
-                    Text(stats.topGenres.first?.label ?? "—").font(.title3.weight(.black)).lineLimit(1)
+                    RT("Λεπτά", 12, .semi).opacity(0.75)
+                    RT(RW.num(Int(stats.totals.minutes)), 30, lines: 1)
+                    RT("Είδος", 12, .semi).opacity(0.75)
+                    RT(stats.topGenres.first?.label ?? "—", 19, lines: 1)
                 }
             }
             HStack(alignment: .top, spacing: 16) {
                 column("Top καλλιτέχνες", stats.topArtists.prefix(5).map(\.label))
                 column("Top τραγούδια", stats.topTracks.prefix(5).map { $0.title ?? "" })
             }
-            Text("usemuse.space").font(.caption.weight(.bold)).opacity(0.6)
+            RT("usemuse.space", 12, .semi).opacity(0.6)
         }
         .foregroundColor(.white)
         .padding(22)
         .background(
-            LinearGradient(colors: [Color(hex: "#FF3CAC"), Color(hex: "#784BA0"), Color(hex: "#2B86C5")], startPoint: .topLeading, endPoint: .bottomTrailing)
+            ZStack {
+                Color(hex: "#0B0814")
+                if let ui = RWArt.image("rw_share") {
+                    Image(uiImage: ui).resizable().scaledToFill()
+                }
+                LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+            }
         )
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
     }
 
     private func column(_ title: String, _ items: [String]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.caption.weight(.bold)).opacity(0.75)
+            RT(title, 12, .semi, lines: 1).opacity(0.75)
             ForEach(Array(items.enumerated()), id: \.offset) { i, s in
-                Text("\(i + 1). \(s)").font(.subheadline.weight(.bold)).lineLimit(1)
+                RT("\(i + 1). \(s)", 14, .semi, lines: 1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -747,15 +960,16 @@ private struct RewindSummary: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            Text("Αυτή ήταν η χρονιά σου").font(.title2.weight(.black))
+            RT("Αυτή ήταν η χρονιά σου", 24).modifier(Rise(shown: shown, delay: 0))
             RewindCard(stats: stats, year: year)
                 .shadow(color: .black.opacity(0.4), radius: 30, y: 14)
                 .scaleEffect(shown ? 1 : 0.85)
                 .opacity(shown ? 1 : 0)
+                .animation(.spring(response: 0.8, dampingFraction: 0.7).delay(0.1), value: shown)
             if let image {
                 ShareLink(item: Image(uiImage: image), preview: SharePreview("Muse Rewind \(String(year))", image: Image(uiImage: image))) {
                     Label("Κοινοποίηση", systemImage: "square.and.arrow.up")
-                        .font(.headline)
+                        .font(rwFont(16, .bold))
                         .foregroundColor(.black)
                         .padding(.horizontal, 22)
                         .padding(.vertical, 14)
@@ -766,7 +980,7 @@ private struct RewindSummary: View {
             Spacer()
         }
         .onAppear {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.8)) { shown = true }
+            shown = true
             Task { @MainActor in
                 // give the covers a moment to arrive, then render the card for sharing
                 try? await Task.sleep(nanoseconds: 900_000_000)
@@ -787,23 +1001,36 @@ struct RewindBanner: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("MUSE REWIND \(String(year))").font(.system(size: 20, weight: .black)).kerning(0.5)
-                    Text("Η χρονιά σου στη μουσική είναι εδώ").font(.subheadline.weight(.semibold)).opacity(0.9)
+            ZStack(alignment: .leading) {
+                Color(hex: "#0B0814")
+                if let ui = RWArt.image("rw_banner") {
+                    Image(uiImage: ui).resizable().scaledToFill().frame(height: 96).clipped()
                 }
-                Spacer()
-                Image(systemName: "play.circle.fill").font(.system(size: 40))
+                LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)
+                Sparkles(accent: Color(hex: "#FF5EC4"), seed: 7, count: 12, scale: 0.7)
+                GeometryReader { g in
+                    LinearGradient(colors: [.clear, .white.opacity(0.22), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 120)
+                        .rotationEffect(.degrees(20))
+                        .offset(x: shine ? g.size.width + 120 : -240)
+                }
+                .allowsHitTesting(false)
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        RT("MUSE REWIND \(String(year))", 22, lines: 1)
+                        RT("Η χρονιά σου στη μουσική είναι εδώ", 14, .semi, lines: 1).opacity(0.9)
+                    }
+                    Spacer()
+                    Image(systemName: "play.circle.fill").font(.system(size: 40))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 18)
             }
-            .foregroundColor(.white)
-            .padding(18)
-            .background(
-                LinearGradient(colors: [Color(hex: "#FF3CAC"), Color(hex: "#784BA0"), Color(hex: "#2B86C5")], startPoint: shine ? .leading : .topLeading, endPoint: shine ? .trailing : .bottomTrailing)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: Color(hex: "#784BA0").opacity(0.5), radius: 14, y: 6)
+            .frame(height: 96)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: Color(hex: "#784BA0").opacity(0.45), radius: 14, y: 6)
         }
         .buttonStyle(PressableStyle(scale: 0.97))
-        .onAppear { withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) { shine = true } }
+        .onAppear { withAnimation(.linear(duration: 3.2).repeatForever(autoreverses: false)) { shine = true } }
     }
 }
