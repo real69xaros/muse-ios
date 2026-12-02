@@ -120,13 +120,13 @@ final class Equalizer: ObservableObject {
             unprepare: eqTapUnprepare,
             process: eqTapProcess
         )
-        var tap: MTAudioProcessingTap?
+        var tap: Unmanaged<MTAudioProcessingTap>?
         let err = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap)
-        if err != noErr || tap == nil {
+        guard err == noErr, let tap else {
             ctx.release()
             return nil
         }
-        return tap
+        return tap.takeRetainedValue()
     }
 }
 
