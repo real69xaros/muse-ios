@@ -3,6 +3,9 @@ import SwiftUI
 /* ---------------- Muse Rewind: the year in music, as stories ---------------- */
 
 extension Store {
+    /// Rewind counts listens from its launch day on: each year's Rewind starts here at the earliest.
+    static let rewindSince = "2026-12-02"
+
     /// Muse Rewind is still in testing: only the owner's account sees it.
     var rewindEnabled: Bool {
         user?.email.trimmingCharacters(in: .whitespaces).lowercased() == "owner@usemuse.space"
@@ -248,7 +251,7 @@ struct RewindView: View {
 
     private func load() async {
         do {
-            let s: RewindStats = try await API.shared.get("/me/stats?period=year&year=\(year)")
+            let s: RewindStats = try await API.shared.get("/me/stats?period=year&year=\(year)&since=\(Store.rewindSince)")
             withAnimation { stats = s }
         } catch {
             failed = true
