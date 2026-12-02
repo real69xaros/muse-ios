@@ -52,3 +52,7 @@ targets:
         SWIFT_OBJC_BRIDGING_HEADER: Muse/Bridge/Muse-Bridging-Header.h
         CLANG_CXX_LANGUAGE_STANDARD: c++20
         FRAMEWORK_SEARCH_PATHS: $(inherited) $(PROJECT_DIR)/Frameworks
+        # The Discord SDK links Swift libraries as @rpath/libswift*.dylib (e.g. libswiftCoreMedia).
+        # They live in the OS under /usr/lib/swift; without this rpath dyld only looks in
+        # Muse.app/Frameworks and the app is killed at launch ("Library not loaded").
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/Frameworks /usr/lib/swift
