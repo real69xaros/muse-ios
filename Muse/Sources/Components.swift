@@ -177,6 +177,9 @@ struct TrackActions: View {
             player.showNowPlaying = false
             router.go(.album(track.albumKey))
         } label: { Label(tr("Μετάβαση στο album"), systemImage: "square.stack") }
+        ShareLink(item: MuseLink.track(track.id).webURL) {
+            Label(tr("Κοινοποίηση"), systemImage: "square.and.arrow.up")
+        }
     }
 }
 

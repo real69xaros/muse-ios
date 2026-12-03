@@ -6,7 +6,6 @@ import Foundation
 enum DiscordStatus {
     private static var started = false
     private static var lastKey = ""
-    private static let web = "https://usemuse.space/play/"
 
     /// New or refreshed token for the linked account.
     static func setToken(appId: UInt64, token: String) {
@@ -32,8 +31,9 @@ enum DiscordStatus {
         let cover = t.publicCoverUrl.map { API.shared.urlString($0) } ?? ""
         let logo = API.base + "/app/logo.png?v=2"
         let artist = (t.artistList.first ?? t.artist).trimmingCharacters(in: .whitespaces).lowercased()
-        let songUrl = web + "#/track/" + enc(t.id)
-        let artistUrl = web + "#/artist/" + enc(artist)
+        // usemuse.space/t/… and /ar/… show rich embeds and open the app
+        let songUrl = MuseLink.track(t.id).webURL.absoluteString
+        let artistUrl = MuseLink.forArtist(named: artist).webURL.absoluteString
         t.title.withCString { ti in
             t.artist.withCString { ar in
                 t.album.withCString { al in

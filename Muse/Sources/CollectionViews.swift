@@ -36,6 +36,11 @@ struct AlbumView: View {
                             NavigationLink(value: Route.artist(al.artistKey)) {
                                 Cover(path: store.library.artists[al.artistKey]?.cover, seed: al.artistKey, size: 30, circle: true)
                             }
+                            if let link = MuseLink.forAlbum(al) {
+                                ShareLink(item: link.webURL) {
+                                    Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
+                                }
+                            }
                             Menu {
                                 Button { player.addToQueue(ids) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
                                 Button { router.addToPlaylist = ids } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
@@ -114,6 +119,9 @@ struct ArtistView: View {
                             .buttonStyle(.plain)
                             // all of the artist's songs offline (new songs download by themselves)
                             DownloadButton(key: "ar:" + ar.key)
+                            ShareLink(item: MuseLink.forArtist(named: ar.name).webURL) {
+                                Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
+                            }
                             Menu {
                                 Button {
                                     var seen = Set<String>()
@@ -255,7 +263,7 @@ struct PlaylistView: View {
                                     .font(.title2).foregroundColor(store.isSaved(p.id) ? Theme.accent2 : Theme.muted)
                             }
                         }
-                        ShareLink(item: URL(string: "https://usemuse.space/p/\(p.id)")!) {
+                        ShareLink(item: MuseLink.playlist(p.id).webURL) {
                             Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
                         }
                         if own {

@@ -1,11 +1,15 @@
 import SwiftUI
 import UIKit
+import Combine
 
 @main
 struct MuseApp: App {
     @StateObject private var store: Store
     @StateObject private var player: Player
     @StateObject private var router = Router()
+    /// A shared link waiting for the library (opened before sign-in or before the library loaded).
+    @State private var pendingLink: MuseLink?
+    @State private var booted = false
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -40,8 +44,14 @@ struct MuseApp: App {
                     player.attach(store)
                     await store.boot()
                     player.libraryReady()
+                    booted = true
+                    retryPending()
                 }
                 .onOpenURL { url in open(url) }
+                // a link that came before the library: open it as soon as the library (re)loads
+                .onReceive(store.$library.receive(on: DispatchQueue.main)) { _ in retryPending() }
+                .onChange(of: store.loadingLibrary) { _ in retryPending() }
+                .onChange(of: store.phase) { _ in retryPending() }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
@@ -50,16 +60,147 @@ struct MuseApp: App {
         }
     }
 
-    /// muse://playlist/<id> and https://usemuse.space/p/<id> links open the playlist.
+    /// Shared links (muse://… and https://usemuse.space/…): songs, albums, artists, playlists.
+    /// Songs / albums / artists need the library: until it is loaded the link waits in `pendingLink`.
     private func open(_ url: URL) {
-        let parts = url.pathComponents.filter { $0 != "/" }
-        var id: String?
-        if url.scheme == "muse", url.host == "playlist" { id = parts.first }
-        if url.host?.hasSuffix("usemuse.space") == true, parts.count >= 2, parts[0] == "p" { id = parts[1] }
-        if let id {
-            router.tab = .library
-            router.library.append(.playlist(id))
+        guard let link = MuseLink(url) else { return }
+        if case .playlist(let id) = link {
+            // the playlist screen fetches it by itself
+            show(.playlist(id))
+            return
         }
+        if !handle(link) { pendingLink = link }
+    }
+
+    /// Opens a pending link once the library is there.
+    private func retryPending() {
+        guard let link = pendingLink else { return }
+        if handle(link) { pendingLink = nil }
+    }
+
+    /// The library is final once the app has booted, the user is signed in and no reload is running;
+    /// before that a link that is not found yet stays pending (no "not found" toast).
+    private var libraryFinal: Bool {
+        booted && store.phase == .signedIn && !store.loadingLibrary
+    }
+
+    /// true = done (opened, or "not found" shown); false = keep it pending.
+    private func handle(_ link: MuseLink) -> Bool {
+        guard store.phase == .signedIn else { return false }
+        let lib = store.library
+        let final = libraryFinal
+        switch link {
+        case .track(let id):
+            guard let t = lib.byId[id], let al = lib.albums[t.albumKey] else {
+                if final { store.showToast(tr("Το τραγούδι δεν βρέθηκε")) }
+                return final
+            }
+            show(.album(al.key))
+            player.playTrack(t, in: al.tracks, context: al.title)
+        case .album(let id):
+            guard let t = lib.byId[id], lib.albums[t.albumKey] != nil else {
+                if final { store.showToast(tr("Το album δεν βρέθηκε")) }
+                return final
+            }
+            show(.album(t.albumKey))
+        case .artist(let name):
+            let key = artistKey(name)
+            guard lib.artists[key] != nil else {
+                if final { store.showToast(tr("Ο καλλιτέχνης δεν βρέθηκε")) }
+                return final
+            }
+            show(.artist(key))
+        case .playlist(let id):
+            show(.playlist(id))
+        }
+        return true
+    }
+
+    private func show(_ r: Route) {
+        player.showNowPlaying = false
+        router.tab = .library
+        router.library.append(r)
+    }
+}
+
+/// Links shared to others (Discord shows rich embeds for the https form) and the app's deep links.
+/// Song: /t/<trackId> · Album: /a/<id of the album's first track> · Artist: /ar/<lowercase name> · Playlist: /p/<id>
+enum MuseLink: Equatable {
+    case track(String)
+    case album(String)
+    case artist(String)
+    case playlist(String)
+
+    static let web = "https://usemuse.space"
+
+    /// Artist link from a display name (same normalisation as `artistKey`).
+    static func forArtist(named name: String) -> MuseLink {
+        .artist(name.trimmingCharacters(in: .whitespaces).lowercased())
+    }
+
+    /// Album link: shared through the album's first track.
+    static func forAlbum(_ al: Album) -> MuseLink? {
+        al.tracks.first.map { .album($0.id) }
+    }
+
+    var webURL: URL {
+        let s: String
+        switch self {
+        case .track(let id): s = "\(Self.web)/t/\(Self.encode(id))"
+        case .album(let id): s = "\(Self.web)/a/\(Self.encode(id))"
+        case .artist(let name): s = "\(Self.web)/ar/\(Self.encode(name))"
+        case .playlist(let id): s = "\(Self.web)/p/\(Self.encode(id))"
+        }
+        return URL(string: s) ?? URL(string: Self.web)!
+    }
+
+    /// Parses muse://track/<id>, muse://album/<id>, muse://artist/<name>, muse://playlist/<id>
+    /// and https://usemuse.space/t|a|ar|p/<…>.
+    init?(_ url: URL) {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = c.scheme?.lowercased() else { return nil }
+        // split before decoding, so an artist name with an encoded "/" stays one piece
+        var segs = c.percentEncodedPath.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        let kind: String
+        if scheme == "muse" {
+            guard let h = c.host?.lowercased(), !h.isEmpty else { return nil }
+            kind = h
+        } else if scheme == "https" || scheme == "http", let h = c.host?.lowercased(), h == "usemuse.space" || h.hasSuffix(".usemuse.space") {
+            guard !segs.isEmpty else { return nil }
+            kind = segs.removeFirst().lowercased()
+        } else {
+            return nil
+        }
+        guard let value = segs.first else { return nil }
+        switch kind {
+        case "track", "t":
+            guard Self.validId(value) else { return nil }
+            self = .track(value)
+        case "album", "a":
+            guard Self.validId(value) else { return nil }
+            self = .album(value)
+        case "artist", "ar":
+            let name = value.trimmingCharacters(in: .whitespaces).lowercased()
+            guard !name.isEmpty else { return nil }
+            self = .artist(name)
+        case "playlist", "p":
+            guard Self.validId(value) else { return nil }
+            self = .playlist(value)
+        default:
+            return nil
+        }
+    }
+
+    private static func validId(_ s: String) -> Bool {
+        !s.isEmpty && s.count <= 64 && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+    }
+
+    /// Strict percent-encoding: only ASCII letters, digits and -._~ stay as they are
+    /// (Greek or other non-ASCII names are encoded too, so the URL is valid everywhere).
+    static func encode(_ s: String) -> String {
+        var allowed = CharacterSet()
+        allowed.insert(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 }
 
