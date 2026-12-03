@@ -1004,7 +1004,12 @@ struct RewindBanner: View {
             ZStack(alignment: .leading) {
                 Color(hex: "#0B0814")
                 if let ui = RWArt.image("rw_banner") {
-                    Image(uiImage: ui).resizable().scaledToFill().frame(height: 96).clipped()
+                    // The art is ~11:1; scaledToFill with only a height made it ~1090 pt wide and
+                    // stretched the whole Home page past the screen. An overlay never sizes its parent.
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: 96)
+                        .overlay(Image(uiImage: ui).resizable().scaledToFill())
+                        .clipped()
                 }
                 LinearGradient(colors: [.black.opacity(0.65), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)
                 Sparkles(accent: Color(hex: "#FF5EC4"), seed: 7, count: 12, scale: 0.7)
@@ -1026,7 +1031,7 @@ struct RewindBanner: View {
                 .foregroundColor(.white)
                 .padding(.horizontal, 18)
             }
-            .frame(height: 96)
+            .frame(maxWidth: .infinity, minHeight: 96, maxHeight: 96)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .shadow(color: Color(hex: "#784BA0").opacity(0.45), radius: 14, y: 6)
         }
