@@ -345,7 +345,7 @@ final class Player: ObservableObject {
             let pick = first.flatMap { lib.byId[$0] } ?? tracks.randomElement()
             let rest = tracks.filter { $0.id != pick?.id }
             var order = SmartShuffle.order(rest, taste, before: pick)
-            if shuffle == .smart { order = smartMix(order, base: tracks, before: pick) }
+            if shuffle == .smart { order = smartMix(order, base: tracks, history: pick.map { [$0] } ?? []) }
             queue = (pick.map { [$0.id] } ?? []) + order.map { $0.id }
             load(0, autoplay: true)
         } else {
@@ -360,14 +360,22 @@ final class Player: ObservableObject {
         play(ids: ids, start: ids.firstIndex(of: t.id) ?? 0, context: context)
     }
 
-    /// Smart Shuffle: the songs as a flow (similar songs follow each other) with similar library
-    /// songs placed next to the ones they fit.
-    private func smartMix(_ order: [Track], base: [Track], before: Track?) -> [Track] {
+    /// Smart Shuffle: similar library songs mixed into the shuffled `order`, about one every three
+    /// songs, each next to songs it fits. `history` = the songs right before, oldest first.
+    private func smartMix(_ order: [Track], base: [Track], history: [Track], exclude: Set<String> = []) -> [Track] {
         guard let lib = store?.library else { return order }
-        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: SmartShuffle.smartCount(order.count))
+        let n = SmartShuffle.smartCount(order.count)
+        let offline = store?.offline == true
+        // extra picks, since songs not downloaded (offline) drop out
+        let recs = Array(SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: n * 2 + 20, exclude: exclude).filter { !offline || Downloads.shared.has($0.id) }.prefix(n))
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
-        return SmartShuffle.fitIn(SmartShuffle.flow(order, taste, before: before), recs, before: before)
+        return SmartShuffle.smartMix(order, recs, taste, history: history)
+    }
+
+    /// The queue's songs up to `i` (the last 50, oldest first): what a reshuffle must not repeat soon.
+    private func played(until i: Int, _ lib: Library) -> [Track] {
+        queue.prefix(i + 1).suffix(50).compactMap { lib.byId[$0] }
     }
 
     private func showToastIfSmart() {
@@ -591,16 +599,17 @@ final class Player: ObservableObject {
             store?.showToast(newMode == .off ? tr("Τυχαία σειρά: ανενεργή") : (newMode == .on ? tr("Τυχαία σειρά: ενεργή") : tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια")))
             return
         }
+        let hist = played(until: i, lib)
         switch newMode {
         case .on:
             let rest = queue.dropFirst(i + 1).filter { !recommended.contains($0) }.compactMap { lib.byId[$0] }
-            queue = Array(queue.prefix(i + 1)) + SmartShuffle.order(rest, taste, before: cur).map { $0.id }
+            queue = Array(queue.prefix(i + 1)) + SmartShuffle.order(rest, taste, history: hist).map { $0.id }
             recommended = recommended.filter { $0 == cur.id }
             store?.showToast(tr("Τυχαία σειρά: ενεργή"))
         case .smart:
             let rest = queue.dropFirst(i + 1).compactMap { lib.byId[$0] }
             let base = original.compactMap { lib.byId[$0] }
-            queue = Array(queue.prefix(i + 1)) + smartMix(rest, base: base.isEmpty ? rest : base, before: cur).map { $0.id }
+            queue = Array(queue.prefix(i + 1)) + smartMix(rest, base: base.isEmpty ? rest : base, history: hist, exclude: Set(queue)).map { $0.id }
             store?.showToast(tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια"))
         case .off:
             // back to the original order, continuing after the current song
@@ -626,16 +635,17 @@ final class Player: ObservableObject {
         let base = (original.isEmpty ? Array(queue.suffix(20)) : original).compactMap { lib.byId[$0] }
         if !original.isEmpty {
             // a new round: the list again in a new order, with new similar songs mixed in
-            let last = queue.last.flatMap { lib.byId[$0] }
-            let round = smartMix(SmartShuffle.order(base, taste, before: last), base: base, before: last)
+            // the songs queued before count, so none of them comes back within 4 songs
+            let hist = played(until: queue.count - 1, lib)
+            let round = smartMix(SmartShuffle.order(base, taste, history: hist), base: base, history: hist, exclude: Set(queue))
             queue += round.map { $0.id }
             return
         }
-        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: 10).filter { !queue.contains($0.id) }
+        let recs = SmartShuffle.recommend(base: base, lib: lib, taste: taste, n: 10, exclude: Set(queue))
         guard !recs.isEmpty else { return }
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
-        queue += SmartShuffle.flow(recs, taste, before: queue.last.flatMap { lib.byId[$0] }).map { $0.id }
+        queue += SmartShuffle.order(recs, taste, history: played(until: queue.count - 1, lib)).map { $0.id }
     }
 
     /* ---------------- sleep timer ---------------- */
