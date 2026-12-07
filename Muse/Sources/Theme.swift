@@ -263,7 +263,7 @@ struct PlayerInset: ViewModifier {
         if Native.glass {
             content
         } else {
-            content.safeAreaInset(edge: .bottom) { Color.clear.frame(height: player.index != nil ? 70 : 0) }
+            content.safeAreaInset(edge: .bottom) { Color.clear.frame(height: (player.index != nil ? 70 : 0) + (player.jamOn ? 48 : 0)) }
         }
     }
 }

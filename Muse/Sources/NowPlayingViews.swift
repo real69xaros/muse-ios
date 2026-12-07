@@ -133,6 +133,7 @@ struct NowPlayingView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
+    @EnvironmentObject var social: SocialStore
     @State private var color = Theme.card2
     @State private var sheet: NPSheet?
     @State private var drag: CGFloat = 0
@@ -161,6 +162,12 @@ struct NowPlayingView: View {
             Color.clear.sheet(item: Binding(get: { router.addToPlaylist.map { IdList(ids: $0) } }, set: { router.addToPlaylist = $0?.ids })) { l in
                 AddToPlaylistSheet(ids: l.ids)
             }
+        }
+        .background {
+            Color.clear.sheet(item: $social.sendItem) { item in SendToSheet(item: item) }
+        }
+        .background {
+            Color.clear.sheet(isPresented: $social.showJam) { JamSheet() }
         }
         .sheet(item: $sheet) { s in
             switch s {
@@ -193,6 +200,10 @@ struct NowPlayingView: View {
             .foregroundColor(.white)
             .padding(.horizontal, 24)
             .padding(.top, 8)
+
+            if social.jam != nil {
+                JamCapsule().padding(.top, 10)
+            }
 
             Spacer(minLength: 16)
 
@@ -287,6 +298,14 @@ struct NowPlayingView: View {
             .foregroundColor(.white)
             .padding(.horizontal, 28)
             .padding(.top, 10)
+            .disabled(player.jamLocked)
+            .opacity(player.jamLocked ? 0.45 : 1)
+            if player.jamLocked {
+                Text(tr("Μόνο ο διαχειριστής του Jam ελέγχει την αναπαραγωγή"))
+                    .font(.caption)
+                    .foregroundColor(.white.opacity(0.7))
+                    .padding(.top, 4)
+            }
 
             HStack {
                 Button { sheet = .lyrics } label: { Image(systemName: "quote.bubble").font(.title3) }
@@ -307,6 +326,12 @@ struct NowPlayingView: View {
                     Image(systemName: player.sleepAt != nil || player.sleepEndOfTrack ? "moon.zzz.fill" : "moon.zzz").font(.title3)
                         .foregroundColor(player.sleepAt != nil || player.sleepEndOfTrack ? Theme.accent2 : .white)
                 }
+                Spacer()
+                Button { social.showJam = true } label: {
+                    Image(systemName: "person.2.wave.2").font(.title3)
+                        .foregroundColor(social.jam != nil ? Theme.accent2 : .white)
+                }
+                .accessibilityLabel("Jam")
                 Spacer()
                 Button { sheet = .queue } label: { Image(systemName: "list.bullet").font(.title3) }
             }
@@ -484,7 +509,7 @@ struct QueueView: View {
                         }
                     }
                 }
-                Section(player.contextName.isEmpty ? tr("Επόμενα") : tr("Επόμενα από: \(player.contextName)")) {
+                Section(player.jamOn ? tr("Ουρά του Jam") : (player.contextName.isEmpty ? tr("Επόμενα") : tr("Επόμενα από: \(player.contextName)"))) {
                     let up = player.upNext
                     ForEach(Array(up.enumerated()), id: \.offset) { i, t in
                         HStack(spacing: 12) {
@@ -504,7 +529,7 @@ struct QueueView: View {
                     }
                 }
             }
-            .environment(\.editMode, .constant(.active))
+            .environment(\.editMode, .constant(player.jamOn ? .inactive : .active))
             .navigationTitle(tr("Ουρά"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Τέλος")) { dismiss() } } }

@@ -7,6 +7,7 @@ struct MuseApp: App {
     @StateObject private var store: Store
     @StateObject private var player: Player
     @StateObject private var router = Router()
+    @StateObject private var social = SocialStore()
     /// A shared link waiting for the library (opened before sign-in or before the library loaded).
     @State private var pendingLink: MuseLink?
     @State private var booted = false
@@ -38,10 +39,12 @@ struct MuseApp: App {
                 .environmentObject(store)
                 .environmentObject(player)
                 .environmentObject(router)
+                .environmentObject(social)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent2)
                 .task {
                     player.attach(store)
+                    social.attach(store: store, player: player)
                     await store.boot()
                     player.libraryReady()
                     booted = true
@@ -55,7 +58,10 @@ struct MuseApp: App {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
-                Task { await store.syncNow() }
+                Task {
+                    await store.syncNow()
+                    await social.refreshAll()
+                }
             }
         }
     }
@@ -244,6 +250,7 @@ struct MainView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
+    @EnvironmentObject var social: SocialStore
 
     var body: some View {
         tabs
@@ -261,6 +268,17 @@ struct MainView: View {
         // while the full-screen player is open, it shows this sheet itself (else it opens behind it)
         .sheet(item: Binding(get: { player.showNowPlaying ? nil : router.addToPlaylist.map { IdList(ids: $0) } }, set: { router.addToPlaylist = $0?.ids })) { l in
             AddToPlaylistSheet(ids: l.ids)
+        }
+        // "Send to…" and the Jam sheet (the full-screen player shows its own while it is open)
+        .background {
+            Color.clear.sheet(item: Binding(get: { player.showNowPlaying ? nil : social.sendItem }, set: { social.sendItem = $0 })) { item in
+                SendToSheet(item: item)
+            }
+        }
+        .background {
+            Color.clear.sheet(isPresented: Binding(get: { !player.showNowPlaying && social.showJam }, set: { social.showJam = $0 })) {
+                JamSheet()
+            }
         }
     }
 }
@@ -284,6 +302,12 @@ extension MainView {
         }
     }
 
+    private var friendsStack: some View {
+        NavigationStack(path: $router.friends) {
+            FriendsView().navigationDestination(for: Route.self) { RouteView(route: $0) }
+        }
+    }
+
     /// iOS 26+: Liquid Glass tab bar that shrinks while scrolling, a separate search button, and the
     /// player docked above the tab bar like Apple Music. Older iOS: the classic tab bar + mini player.
     @ViewBuilder
@@ -293,10 +317,17 @@ extension MainView {
             TabView(selection: $router.tab) {
                 SwiftUI.Tab(tr("Αρχική"), systemImage: "house.fill", value: Tab.home) { homeStack }
                 SwiftUI.Tab(tr("Η βιβλιοθήκη σου"), systemImage: "books.vertical.fill", value: Tab.library) { libraryStack }
+                SwiftUI.Tab(tr("Φίλοι"), systemImage: "person.2.fill", value: Tab.friends) { friendsStack }
+                    .badge(social.badge)
                 SwiftUI.Tab(tr("Αναζήτηση"), systemImage: "magnifyingglass", value: Tab.search, role: .search) { searchStack }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             .tabViewBottomAccessory { NowPlayingAccessory() }
+            .overlay(alignment: .bottom) {
+                if social.jam != nil {
+                    JamCapsule().padding(.bottom, 118)
+                }
+            }
         } else {
             legacyTabs
         }
@@ -316,11 +347,18 @@ extension MainView {
             libraryStack
                 .tabItem { Label(tr("Η βιβλιοθήκη σου"), systemImage: "books.vertical.fill") }
                 .tag(Tab.library)
+            friendsStack
+                .tabItem { Label(tr("Φίλοι"), systemImage: "person.2.fill") }
+                .badge(social.badge)
+                .tag(Tab.friends)
         }
         .overlay(alignment: .bottom) {
-            if player.index != nil {
-                MiniPlayer().padding(.bottom, 52)
+            VStack(spacing: 6) {
+                // the Jam pill sits right above the mini player
+                if social.jam != nil { JamCapsule() }
+                if player.index != nil { MiniPlayer() }
             }
+            .padding(.bottom, 52)
         }
     }
 }

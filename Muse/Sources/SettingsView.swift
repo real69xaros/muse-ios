@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var social: SocialStore
     @EnvironmentObject var router: Router
     @EnvironmentObject var player: Player
     @ObservedObject var dl = Downloads.shared
@@ -38,6 +39,18 @@ struct SettingsView: View {
                     }
                     .font(.subheadline.weight(.semibold))
                 }
+            }
+
+            // ---------- friends ----------
+            Section {
+                NavigationLink(value: Route.profile(store.user?.id ?? "me")) {
+                    Label(tr("Το προφίλ μου"), systemImage: "person.crop.circle")
+                }
+                Toggle(tr("Κοινοποίηση της δραστηριότητάς μου"), isOn: Binding(get: { social.me.shareActivity }, set: { social.setShareActivity($0) }))
+            } header: {
+                Text(tr("Φίλοι"))
+            } footer: {
+                Text(tr("Όταν είναι ανενεργό, οι φίλοι σου δεν βλέπουν τι ακούς."))
             }
 
             // ---------- Discord (status shown from PC / Android, also with Discord closed) ----------

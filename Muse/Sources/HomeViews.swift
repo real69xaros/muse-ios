@@ -210,8 +210,11 @@ struct QuickCard: View {
 struct SearchView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
+    @EnvironmentObject var social: SocialStore
     @State private var query = ""
     @State private var remote: [Playlist] = []
+    /// "People" row (GET /users/search).
+    @State private var people: [UserCard] = []
     // the library search runs once per query (not again on every unrelated re-render)
     @State private var resultsMemo = Memo<Found>()
     @State private var genresMemo = Memo<[(key: String, name: String, count: Int)]>()
@@ -239,11 +242,13 @@ struct SearchView: View {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard q.count >= 2 else {
                 remote = []
+                people = []
                 return
             }
             try? await Task.sleep(nanoseconds: 300_000_000)
             if Task.isCancelled { return }
             remote = (try? await API.shared.searchPlaylists(q)) ?? []
+            people = await social.searchPeople(q)
         }
         .playerInset()
         .background(Theme.bg)
@@ -283,7 +288,7 @@ struct SearchView: View {
         let artists = found.artists
         let albums = found.albums
         return VStack(alignment: .leading, spacing: 0) {
-            if songs.isEmpty && artists.isEmpty && albums.isEmpty && remote.isEmpty {
+            if songs.isEmpty && artists.isEmpty && albums.isEmpty && remote.isEmpty && people.isEmpty {
                 Text(tr("Δεν βρέθηκε τίποτα για «\(q)»")).foregroundColor(Theme.muted).padding(30).frame(maxWidth: .infinity)
             }
             if let a = artists.first {
@@ -322,6 +327,21 @@ struct SearchView: View {
                     ForEach(remote) { p in PlaylistTile(p: p, width: 130) }
                 }
             }
+            if !people.isEmpty {
+                Shelf(title: tr("Άτομα")) {
+                    ForEach(people) { u in
+                        NavigationLink(value: Route.profile(u.id)) {
+                            VStack(spacing: 8) {
+                                Avatar(u, size: 96)
+                                Text(u.name).font(.subheadline.weight(.semibold)).foregroundColor(.white).lineLimit(1)
+                                Text(u.following == true ? tr("Ακολουθείς") : tr("Προφίλ")).font(.caption).foregroundColor(Theme.muted)
+                            }
+                            .frame(width: 104)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
         .padding(.bottom, 20)
     }
@@ -331,6 +351,7 @@ struct SearchView: View {
 
 struct LibraryView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var social: SocialStore
     @ObservedObject private var downloads = Downloads.shared
     @EnvironmentObject var router: Router
     @State private var filter = 0
@@ -361,6 +382,15 @@ struct LibraryView: View {
             for p in store.playlists + store.saved {
                 let sub = p.muse ? "Playlist · Muse" : (store.isOwn(p.id) ? tr("Playlist · \(p.trackIds.count) τραγούδια") : "Playlist · \(p.ownerName)")
                 out.append(Entry(id: "p" + p.id, name: playlistTitle(p), sub: sub, route: .playlist(p.id), art: AnyView(PlaylistArt(p: p, size: 58))))
+            }
+            // other people's playlists I can edit: "by <owner>" with the collab mark
+            for p in social.collab where !store.isOwn(p.id) {
+                out.append(Entry(id: "c" + p.id, name: p.name, sub: tr("Συνεργατικό · από \(p.ownerName)"), route: .playlist(p.id), art: AnyView(
+                    PlaylistArt(p: p, size: 58).overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "person.2.fill").font(.system(size: 10, weight: .bold)).foregroundColor(.white)
+                            .padding(4).background(Circle().fill(Theme.accent)).offset(x: 4, y: 4)
+                    }
+                )))
             }
         }
         if filter == 0 || filter == 2 {

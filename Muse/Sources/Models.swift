@@ -122,9 +122,12 @@ struct Playlist: Codable, Hashable, Identifiable {
     var saved: Bool
     var imageUrl: String?
     var ownerAvatar: String?
+    /// Has collaborators (social layer); `myRole` = "owner" | "admin" | "editor" | nil.
+    var collaborative = false
+    var myRole: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, trackIds, ownerId, ownerName, muse, key, colors, saved, imageUrl, ownerAvatar
+        case id, name, trackIds, ownerId, ownerName, muse, key, colors, saved, imageUrl, ownerAvatar, collaborative, myRole
         case isPublic = "public"
     }
 
@@ -157,6 +160,8 @@ struct Playlist: Codable, Hashable, Identifiable {
         saved = c.v(.saved, false)
         imageUrl = c.opt(.imageUrl)
         ownerAvatar = c.opt(.ownerAvatar)
+        collaborative = c.v(.collaborative, false)
+        myRole = c.opt(.myRole)
     }
 }
 
@@ -422,13 +427,35 @@ final class Library {
         artistOrder = artists.values.sorted { $0.name.lowercased() < $1.name.lowercased() }.map { $0.key }
     }
 
+    /// Every word must be in title + artists + album ("snik sinefa" finds "Sinefa" by SNIK).
+    /// Rank: exact title > title starts with the words > all words in the title >
+    /// artist words match an artist and the rest the title > other (docs/SOCIAL_API.md).
     func search(_ q: String) -> [Track] {
         let words = fold(q).split(separator: " ").map(String.init).filter { !$0.isEmpty }
         if words.isEmpty { return [] }
-        return tracks.filter { t in
+        let joined = words.joined(separator: " ")
+        var hits: [(t: Track, rank: Int, i: Int)] = []
+        for (i, t) in tracks.enumerated() {
             let k = searchKeys[t.id] ?? ""
-            return words.allSatisfy { k.contains($0) }
+            guard words.allSatisfy({ k.contains($0) }) else { continue }
+            let title = fold(t.title)
+            var rank = 0
+            if title == joined {
+                rank = 5
+            } else if title.hasPrefix(joined) {
+                rank = 4
+            } else if words.allSatisfy({ title.contains($0) }) {
+                rank = 3
+            } else {
+                let arts = t.artists.map { fold($0) }
+                let inArtist = words.filter { w in arts.contains { $0.contains(w) } }
+                let rest = words.filter { !inArtist.contains($0) }
+                if !inArtist.isEmpty && rest.allSatisfy({ title.contains($0) }) { rank = rest.isEmpty ? 1 : 2 }
+            }
+            hits.append((t: t, rank: rank, i: i))
         }
+        hits.sort { $0.rank != $1.rank ? $0.rank > $1.rank : $0.i < $1.i }
+        return hits.map { $0.t }
     }
     func searchArtists(_ q: String) -> [Artist] {
         let f = fold(q.trimmingCharacters(in: .whitespaces))

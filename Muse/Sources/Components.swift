@@ -9,9 +9,16 @@ enum Route: Hashable {
     case settings
     case downloads
     case importPlaylist
+    // social
+    case profile(String)
+    case chat(String)
+    case groupInfo(String)
+    /// followers (true) / following (false) of a user
+    case people(String, Bool)
+    case invites
 }
 
-enum Tab: Hashable { case home, search, library }
+enum Tab: Hashable { case home, search, library, friends }
 
 /// Navigation shared by every screen: the selected tab, each tab's stack, and app-wide sheets.
 @MainActor
@@ -20,6 +27,7 @@ final class Router: ObservableObject {
     @Published var home: [Route] = []
     @Published var search: [Route] = []
     @Published var library: [Route] = []
+    @Published var friends: [Route] = []
     /// Songs waiting for "Add to playlist".
     @Published var addToPlaylist: [String]?
 
@@ -29,6 +37,7 @@ final class Router: ObservableObject {
         case .home: if !home.isEmpty { home.removeLast() }; home.append(r)
         case .search: if !search.isEmpty { search.removeLast() }; search.append(r)
         case .library: if !library.isEmpty { library.removeLast() }; library.append(r)
+        case .friends: if !friends.isEmpty { friends.removeLast() }; friends.append(r)
         }
     }
 
@@ -37,6 +46,7 @@ final class Router: ObservableObject {
         case .home: home.append(r)
         case .search: search.append(r)
         case .library: library.append(r)
+        case .friends: friends.append(r)
         }
     }
 }
@@ -53,6 +63,11 @@ struct RouteView: View {
         case .settings: SettingsView()
         case .downloads: DownloadsView()
         case .importPlaylist: ImportView()
+        case .profile(let id): ProfileView(userId: id)
+        case .chat(let id): ChatView(chatId: id)
+        case .groupInfo(let id): GroupInfoView(chatId: id)
+        case .people(let id, let followers): PeopleListView(userId: id, followers: followers)
+        case .invites: InvitesView()
         }
     }
 }
@@ -86,6 +101,8 @@ struct TrackRow: View {
     /// Own playlist this row belongs to (adds "Remove from this playlist").
     var playlistId: String? = nil
     var onRemove: (() -> Void)? = nil
+    /// Move up (-1) / Move down (+1) inside an editable playlist.
+    var onMove: ((Int) -> Void)? = nil
     let onTap: () -> Void
 
     var body: some View {
@@ -117,14 +134,33 @@ struct TrackRow: View {
                 Image(systemName: "heart.fill").font(.caption).foregroundColor(Theme.accent)
             }
             Menu {
-                TrackActions(track: track, playlistId: playlistId, onRemove: onRemove)
+                TrackActions(track: track, playlistId: playlistId, onRemove: onRemove, onMove: onMove)
             } label: {
                 Image(systemName: "ellipsis").foregroundColor(Theme.muted).frame(width: 34, height: 40).contentShape(Rectangle())
             }
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .contextMenu { TrackActions(track: track, playlistId: playlistId, onRemove: onRemove) }
+        .contextMenu {
+            TrackActions(track: track, playlistId: playlistId, onRemove: onRemove, onMove: onMove)
+        } preview: {
+            TrackPreview(track: track)
+        }
+    }
+}
+
+/// Long-press preview of a song: big cover, title, artist.
+struct TrackPreview: View {
+    let track: Track
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Cover(path: track.coverUrl, seed: track.albumKey, size: 260, corner: 10, loadSize: 600)
+            Text(track.title).font(.headline).foregroundColor(.white).lineLimit(2)
+            Text([track.artist, track.album].joined(separator: " · ")).font(.subheadline).foregroundColor(Theme.muted).lineLimit(2)
+        }
+        .padding(16)
+        .frame(width: 292, alignment: .leading)
+        .background(Theme.card)
     }
 }
 
@@ -141,45 +177,95 @@ private struct DownloadedMark: View {
     }
 }
 
+/// The song menu (⋯ and long-press): short groups, most used first, rarer items in submenus.
 struct TrackActions: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
+    @EnvironmentObject var social: SocialStore
     let track: Track
     var playlistId: String? = nil
     var onRemove: (() -> Void)? = nil
+    var onMove: ((Int) -> Void)? = nil
 
     var body: some View {
-        Button { player.playNext([track.id]) } label: { Label(tr("Αναπαραγωγή μετά"), systemImage: "text.insert") }
-        Button { player.addToQueue([track.id]) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
-        Button { router.addToPlaylist = [track.id] } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
-        Button { store.toggleLike(track.id) } label: {
-            store.isLiked(track.id)
-                ? Label(tr("Αφαίρεση από τα Αγαπημένα"), systemImage: "heart.slash")
-                : Label(tr("Προσθήκη στα Αγαπημένα"), systemImage: "heart")
+        Section {
+            Button { player.playNext([track.id]) } label: { Label(tr("Αναπαραγωγή μετά"), systemImage: "text.insert") }
+            Button { player.addToQueue([track.id]) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
         }
-        Button { Downloads.shared.toggle("tr:" + track.id, store) } label: {
-            Downloads.shared.isSet("tr:" + track.id)
-                ? Label(tr("Αφαίρεση λήψης"), systemImage: "xmark.circle")
-                : Label(tr("Λήψη"), systemImage: "arrow.down.circle")
+        Section {
+            Menu {
+                Button { router.addToPlaylist = [track.id] } label: { Label(tr("Νέο playlist"), systemImage: "plus") }
+                Divider()
+                ForEach(store.playlists) { p in
+                    Button { store.addToPlaylist(p.id, [track.id]) } label: { Label(p.name, systemImage: "music.note.list") }
+                }
+                ForEach(social.collab) { p in
+                    Button { Task { await social.playlistAdd(p.id, [track.id], name: p.name) } } label: { Label(p.name, systemImage: "person.2") }
+                }
+            } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
+            Button { store.toggleLike(track.id) } label: {
+                store.isLiked(track.id)
+                    ? Label(tr("Αφαίρεση από τα Αγαπημένα"), systemImage: "heart.slash")
+                    : Label(tr("Προσθήκη στα Αγαπημένα"), systemImage: "heart")
+            }
         }
-        if let onRemove, playlistId.map({ store.isOwn($0) }) ?? false {
-            Button(role: .destructive, action: onRemove) { Label(tr("Αφαίρεση από αυτό το playlist"), systemImage: "minus.circle") }
-        }
-        Divider()
-        ForEach(track.artists, id: \.self) { name in
+        Section {
+            if track.artists.count > 1 {
+                Menu {
+                    ForEach(track.artists, id: \.self) { name in
+                        Button(name) { goArtist(name) }
+                    }
+                } label: { Label(tr("Μετάβαση στον καλλιτέχνη"), systemImage: "person") }
+            } else {
+                Button { goArtist(track.artists.first ?? track.artist) } label: { Label(tr("Μετάβαση στον καλλιτέχνη"), systemImage: "person") }
+            }
             Button {
                 player.showNowPlaying = false
-                router.go(.artist(artistKey(name)))
-            } label: { Label(track.artists.count > 1 ? name : tr("Μετάβαση στον καλλιτέχνη"), systemImage: "person") }
+                router.go(.album(track.albumKey))
+            } label: { Label(tr("Μετάβαση στο album"), systemImage: "square.stack") }
         }
-        Button {
-            player.showNowPlaying = false
-            router.go(.album(track.albumKey))
-        } label: { Label(tr("Μετάβαση στο album"), systemImage: "square.stack") }
-        ShareLink(item: MuseLink.track(track.id).webURL) {
-            Label(tr("Κοινοποίηση"), systemImage: "square.and.arrow.up")
+        if onMove != nil || onRemove != nil {
+            Section {
+                if let onMove {
+                    Button { onMove(-1) } label: { Label(tr("Μετακίνηση πάνω"), systemImage: "arrow.up") }
+                    Button { onMove(1) } label: { Label(tr("Μετακίνηση κάτω"), systemImage: "arrow.down") }
+                }
+                if let onRemove {
+                    Button(role: .destructive, action: onRemove) { Label(tr("Αφαίρεση από αυτό το playlist"), systemImage: "minus.circle") }
+                }
+            }
         }
+        Section {
+            Menu {
+                Button { social.sendItem = .track(track) } label: { Label(tr("Αποστολή σε φίλο"), systemImage: "paperplane") }
+                Button {
+                    UIPasteboard.general.string = MuseLink.track(track.id).webURL.absoluteString
+                    store.showToast(tr("Ο σύνδεσμος αντιγράφηκε"))
+                } label: { Label(tr("Αντιγραφή συνδέσμου"), systemImage: "link") }
+                ShareLink(item: MuseLink.track(track.id).webURL) { Label(tr("Κοινοποίηση…"), systemImage: "square.and.arrow.up") }
+            } label: { Label(tr("Κοινοποίηση"), systemImage: "square.and.arrow.up") }
+            if social.me.pinnedTrackId == track.id {
+                Button { social.pin(nil) } label: { Label(tr("Ξεκαρφίτσωμα από το προφίλ"), systemImage: "pin.slash") }
+            } else {
+                Button { social.pin(track.id) } label: { Label(tr("Καρφίτσωμα στο προφίλ"), systemImage: "pin") }
+            }
+            Menu {
+                Button { Downloads.shared.toggle("tr:" + track.id, store) } label: {
+                    Downloads.shared.isSet("tr:" + track.id)
+                        ? Label(tr("Αφαίρεση λήψης"), systemImage: "xmark.circle")
+                        : Label(tr("Λήψη"), systemImage: "arrow.down.circle")
+                }
+                if social.jam != nil {
+                    Button { social.jamEnqueue([track.id], next: false) } label: { Label(tr("Προσθήκη στην ουρά του Jam"), systemImage: "headphones") }
+                }
+            } label: { Label(tr("Περισσότερα"), systemImage: "ellipsis.circle") }
+        }
+    }
+
+    private func goArtist(_ name: String) {
+        player.showNowPlaying = false
+        router.go(.artist(artistKey(name)))
     }
 }
 
@@ -192,6 +278,8 @@ struct TrackList: View {
     var showCover = true
     var playlistId: String? = nil
     var onRemove: ((Int) -> Void)? = nil
+    /// (row, -1 | +1): Move up / Move down.
+    var onMove: ((Int, Int) -> Void)? = nil
     @State private var limit = 150
 
     var body: some View {
@@ -199,7 +287,8 @@ struct TrackList: View {
             ForEach(Array(tracks.prefix(limit).enumerated()), id: \.offset) { i, t in
                 TrackRow(
                     track: t, number: numbered ? (i + 1) : nil, showCover: showCover, playlistId: playlistId,
-                    onRemove: onRemove.map { f in { f(i) } }
+                    onRemove: onRemove.map { f in { f(i) } },
+                    onMove: onMove.map { f in { d in f(i, d) } }
                 ) {
                     player.playTrack(t, in: tracks, context: context)
                 }
@@ -299,6 +388,7 @@ struct Shelf<Content: View>: View {
 
 struct AddToPlaylistSheet: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var social: SocialStore
     @Environment(\.dismiss) var dismiss
     let ids: [String]
     @State private var newName = ""
@@ -322,6 +412,24 @@ struct AddToPlaylistSheet: View {
                             VStack(alignment: .leading) {
                                 Text(p.name).foregroundColor(.white)
                                 Text(tr("\(p.trackIds.count) τραγούδια")).font(.caption).foregroundColor(Theme.muted)
+                            }
+                        }
+                    }
+                }
+                if !social.collab.isEmpty {
+                    Section(tr("Συνεργατικά")) {
+                        ForEach(social.collab) { p in
+                            Button {
+                                Task { await social.playlistAdd(p.id, ids, name: p.name) }
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    PlaylistArt(p: p, size: 44)
+                                    VStack(alignment: .leading) {
+                                        Text(p.name).foregroundColor(.white)
+                                        Text(tr("από \(p.ownerName)")).font(.caption).foregroundColor(Theme.muted)
+                                    }
+                                }
                             }
                         }
                     }

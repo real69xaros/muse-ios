@@ -39,6 +39,25 @@ final class Player: ObservableObject {
     @Published var sleepEndOfTrack = false
     @Published var showNowPlaying = false
 
+    /* ---- Jam (listen together): see SocialStore ---- */
+    /// In a Jam where only the admin controls playback (transport buttons are dimmed).
+    @Published var jamLocked = false
+    /// In a Jam (the Jam bar shows; set by SocialStore).
+    @Published var jamOn = false
+    /// Set by SocialStore: while in a Jam, transport goes to the Jam instead of the local queue.
+    weak var jamHook: PlayerJamHook?
+    /// Called on every play / pause / seek / song change (presence for friends).
+    var onPlaybackChange: (() -> Void)?
+    /// True while SocialStore applies the Jam's state (nothing is sent back).
+    private var jamApplying = false
+    private var inJam: Bool { jamHook?.jamActive == true && !jamApplying }
+    /// In a Jam without control: shows the hint and returns true.
+    private func jamDenied() -> Bool {
+        guard inJam, jamHook?.jamCanControl == false else { return false }
+        jamHook?.jamDenied()
+        return true
+    }
+
     /// Crossfade length in seconds (0 = off). Songs blend like a DJ mix: the old one fades out while
     /// the next one fades in. Skipping by hand uses a short fade.
     @Published private(set) var crossfade: Double = UserDefaults.standard.double(forKey: "crossfade")
@@ -278,6 +297,7 @@ final class Player: ObservableObject {
 
     private func updateNowPlaying() {
         let center = MPNowPlayingInfoCenter.default()
+        onPlaybackChange?()
         refreshDiscord()
         guard let t = current else {
             center.nowPlayingInfo = nil
@@ -324,6 +344,11 @@ final class Player: ObservableObject {
 
     /// Plays `ids` starting at `start` (nil = from a random song when shuffle is on).
     func play(ids: [String], start: Int? = 0, context: String) {
+        if inJam {
+            if jamDenied() || ids.isEmpty { return }
+            jamHook?.jamPick(ids, start: start ?? Int.random(in: 0..<ids.count))
+            return
+        }
         var ids = ids, start = start
         // offline: only downloaded songs can play
         if store?.offline == true {
@@ -383,6 +408,10 @@ final class Player: ObservableObject {
     }
 
     func playNext(_ ids: [String]) {
+        if inJam {
+            jamHook?.jamEnqueue(ids, next: true)
+            return
+        }
         guard let i = index else {
             play(ids: ids, start: 0, context: "")
             return
@@ -393,6 +422,10 @@ final class Player: ObservableObject {
     }
 
     func addToQueue(_ ids: [String]) {
+        if inJam {
+            jamHook?.jamEnqueue(ids, next: false)
+            return
+        }
         guard index != nil else {
             play(ids: ids, start: 0, context: "")
             return
@@ -403,6 +436,7 @@ final class Player: ObservableObject {
     }
 
     func removeFromQueue(at offsets: IndexSet) {
+        if inJam { return }
         guard let i = index else { return }
         // offsets are in the "up next" list (after the current song)
         let real = IndexSet(offsets.map { $0 + i + 1 })
@@ -411,6 +445,7 @@ final class Player: ObservableObject {
     }
 
     func moveInQueue(from: IndexSet, to: Int) {
+        if inJam { return }
         guard let i = index else { return }
         queue.move(fromOffsets: IndexSet(from.map { $0 + i + 1 }), toOffset: to + i + 1)
         saveState()
@@ -418,6 +453,11 @@ final class Player: ObservableObject {
 
     func jump(to i: Int) {
         guard queue.indices.contains(i) else { return }
+        if inJam {
+            if jamDenied() { return }
+            jamHook?.jamPick(Array(queue[i...]), start: 0)
+            return
+        }
         load(i, autoplay: true, fade: skipFade)
     }
 
@@ -487,7 +527,7 @@ final class Player: ObservableObject {
         lastTick = nil
         store?.notePlayed(t)
         if autoplay { play() } else { updateNowPlaying() }
-        if shuffle == .smart { growSmartIfNeeded() }
+        if shuffle == .smart && jamHook?.jamActive != true { growSmartIfNeeded() }
         saveState()
         // the next cover is ready before the player shows it
         if let n = upNext.first, let u = API.shared.coverURL(n.coverUrl, size: 900) {
@@ -497,6 +537,8 @@ final class Player: ObservableObject {
     }
 
     func play() {
+        if jamDenied() { return }
+        defer { if inJam { jamHook?.jamLocalChange() } }
         guard player.currentItem != nil else {
             if let i = index { load(i, autoplay: true, at: position) }
             return
@@ -508,6 +550,8 @@ final class Player: ObservableObject {
     }
 
     func pause() {
+        if jamDenied() { return }
+        defer { if inJam { jamHook?.jamLocalChange() } }
         finishFade()
         player.pause()
         isPlaying = false
@@ -530,6 +574,8 @@ final class Player: ObservableObject {
     }
 
     func seek(_ s: Double) {
+        if jamDenied() { return }
+        defer { if inJam { jamHook?.jamLocalChange() } }
         position = s
         player.seek(to: CMTime(seconds: s, preferredTimescale: 600)) { [weak self] _ in
             Task { @MainActor in self?.updateNowPlaying() }
@@ -539,6 +585,12 @@ final class Player: ObservableObject {
 
     /// `fade`: nil = a song change by hand (short fade when crossfade is on).
     func next(fade: Double? = nil) {
+        if inJam {
+            // by hand needs control; a song ending / failing always asks the Jam for the next one
+            if fade == nil && jamDenied() { return }
+            jamHook?.jamNext(from: current?.id)
+            return
+        }
         guard let i = index else { return }
         if i + 1 < queue.count {
             load(i + 1, autoplay: true, fade: fade ?? skipFade)
@@ -554,6 +606,11 @@ final class Player: ObservableObject {
     }
 
     func previous() {
+        if inJam {
+            if jamDenied() { return }
+            seek(0)
+            return
+        }
         if position > 3 {
             seek(0)
             return
@@ -568,6 +625,11 @@ final class Player: ObservableObject {
             pause()
             seek(0)
             store?.showToast(tr("Χρονοδιακόπτης ύπνου: η μουσική σταμάτησε"))
+            return
+        }
+        if jamHook?.jamActive == true {
+            // the Jam moves on for everyone: ask the server, don't advance locally
+            jamHook?.jamNext(from: current?.id)
             return
         }
         if repeatMode == .one {
@@ -593,6 +655,10 @@ final class Player: ObservableObject {
 
     func setShuffle(_ newMode: Shuffle) {
         guard newMode != shuffle else { return }
+        if jamHook?.jamActive == true {
+            store?.showToast(tr("Στο Jam παίζει η ουρά του Jam"))
+            return
+        }
         shuffle = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: "shuffle")
         guard let i = index, let lib = store?.library, let cur = current else {
@@ -624,6 +690,10 @@ final class Player: ObservableObject {
     }
 
     func cycleRepeat() {
+        if jamHook?.jamActive == true {
+            store?.showToast(tr("Στο Jam παίζει η ουρά του Jam"))
+            return
+        }
         repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
         UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeat")
     }
@@ -646,6 +716,45 @@ final class Player: ObservableObject {
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
         queue += SmartShuffle.order(recs, taste, history: played(until: queue.count - 1, lib)).map { $0.id }
+    }
+
+    /* ---------------- Jam ---------------- */
+
+    /// Plays what the Jam plays (SocialStore passes the expected position); sends nothing back.
+    func jamApply(trackId: String?, queue upcoming: [String], position: Double, playing: Bool) {
+        jamApplying = true
+        defer { jamApplying = false }
+        guard let trackId else {
+            if isPlaying { pause() }
+            return
+        }
+        let want = [trackId] + Array(upcoming.prefix(500))
+        if current?.id != trackId || player.currentItem == nil {
+            contextName = "Jam"
+            original = []
+            recommended = []
+            queue = want
+            load(0, autoplay: playing, at: max(0, position))
+            if !playing {
+                player.pause()
+                isPlaying = false
+                updateNowPlaying()
+            }
+            return
+        }
+        if queue != want { queue = want }
+        if index != 0 { index = 0 }
+        let now = player.currentTime().seconds
+        if !loading, now.isFinite, abs(now - position) > 1.5 { seek(position) }
+        if playing && !isPlaying { play() } else if !playing && isPlaying { pause() }
+    }
+
+    /// Left the Jam: keep playing the current song alone.
+    func jamEnded() {
+        jamLocked = false
+        jamOn = false
+        if contextName == "Jam" { contextName = "" }
+        saveState()
     }
 
     /* ---------------- sleep timer ---------------- */
@@ -682,7 +791,7 @@ final class Player: ObservableObject {
         lastTick = isPlaying ? t : nil
         if Int(t) % 10 == 0 { saveState() }
         // crossfade: start the next song this many seconds before the end
-        if crossfade > 0, isPlaying, fadeTask == nil, !sleepEndOfTrack, repeatMode != .one,
+        if crossfade > 0, isPlaying, fadeTask == nil, jamHook?.jamActive != true, !sleepEndOfTrack, repeatMode != .one,
            let i = index, i + 1 < queue.count, duration > crossfade * 2 + 2, t >= duration - crossfade {
             next(fade: crossfade)
         }
@@ -707,7 +816,7 @@ final class Player: ObservableObject {
     }
 
     private func saveState() {
-        guard let i = index, !queue.isEmpty else { return }
+        guard jamHook?.jamActive != true, let i = index, !queue.isEmpty else { return }
         let s = Saved(queue: Array(queue.prefix(2000)), index: min(i, 1999), position: position, context: contextName, original: Array(original.prefix(2000)))
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: "queueState")
     }
@@ -728,4 +837,21 @@ final class Player: ObservableObject {
         if let t = current, duration == 0 { duration = t.duration }
         if index != nil && player.currentItem == nil { updateNowPlaying() }
     }
+}
+
+/// The Jam side of the player (SocialStore): while `jamActive`, transport goes through it.
+@MainActor
+protocol PlayerJamHook: AnyObject {
+    var jamActive: Bool { get }
+    var jamCanControl: Bool { get }
+    /// A controller played / paused / seeked here: send it to the Jam.
+    func jamLocalChange()
+    /// The song ended, or Next was pressed: ask the Jam for the next song.
+    func jamNext(from trackId: String?)
+    /// Picking songs: this one now, the rest becomes the Jam queue.
+    func jamPick(_ ids: [String], start: Int)
+    /// "Add to queue" / "Play next" go to the Jam queue (everyone may).
+    func jamEnqueue(_ ids: [String], next: Bool)
+    /// Shows "Only the Jam admin controls playback".
+    func jamDenied()
 }

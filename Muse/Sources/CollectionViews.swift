@@ -11,6 +11,7 @@ struct AlbumView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
+    @EnvironmentObject var social: SocialStore
     let key: String
     @State private var color = Theme.card2
 
@@ -42,8 +43,11 @@ struct AlbumView: View {
                                 }
                             }
                             Menu {
+                                Button { player.playNext(ids) } label: { Label(tr("Αναπαραγωγή μετά"), systemImage: "text.insert") }
                                 Button { player.addToQueue(ids) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
                                 Button { router.addToPlaylist = ids } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
+                                Divider()
+                                Button { social.sendItem = .album(al) } label: { Label(tr("Αποστολή σε φίλο"), systemImage: "paperplane") }
                             } label: {
                                 Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
                             }
@@ -75,6 +79,7 @@ struct ArtistView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
+    @EnvironmentObject var social: SocialStore
     let key: String
     @State private var color = Theme.card2
     @State private var showAllPopular = false
@@ -130,6 +135,8 @@ struct ArtistView: View {
                                 } label: { Label(tr("Playlist με όλα"), systemImage: "music.note.list") }
                                 Button { player.addToQueue(ids) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
                                 Button { router.addToPlaylist = ids } label: { Label(tr("Προσθήκη σε playlist"), systemImage: "plus.square.on.square") }
+                                Divider()
+                                Button { social.sendItem = .artist(ar) } label: { Label(tr("Αποστολή σε φίλο"), systemImage: "paperplane") }
                             } label: {
                                 Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
                             }
@@ -203,6 +210,9 @@ struct PlaylistView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     @EnvironmentObject var router: Router
+    @EnvironmentObject var social: SocialStore
+    @State private var showCollaborators = false
+    @State private var showOrder = false
     @Environment(\.dismiss) var dismiss
     let id: String
     @State private var fetched: Playlist?
@@ -212,7 +222,7 @@ struct PlaylistView: View {
     @State private var confirmDelete = false
     @State private var notFound = false
 
-    private var playlist: Playlist? { store.playlist(id) ?? fetched }
+    private var playlist: Playlist? { store.playlist(id) ?? social.collabPlaylist(id) ?? fetched }
 
     var body: some View {
         Group {
@@ -224,7 +234,8 @@ struct PlaylistView: View {
                 ProgressView()
             }
         }
-        .task(id: id) {
+        // reloads when a collaborator changes it (pulse)
+        .task(id: "\(id)#\(social.tick)") {
             if store.playlist(id) == nil || !(store.isOwn(id)) {
                 if let p = await store.fetchPlaylist(id) { fetched = p } else if store.playlist(id) == nil { notFound = true }
             }
@@ -236,12 +247,26 @@ struct PlaylistView: View {
         let tracks = store.playlistTracks(p)
         let ids = tracks.map { $0.id }
         let own = store.isOwn(p.id)
+        let editable = own || social.canEdit(p)
         let ctx = playlistTitle(p)
         let owner = p.muse ? "Muse" : (own ? (store.user?.name ?? "") : p.ownerName)
+        let removeAt: ((Int) -> Void)? = !editable ? nil : { (i: Int) -> Void in
+            if own {
+                removeTrack(p, tracks: tracks, at: i)
+            } else if tracks.indices.contains(i) {
+                let tid = tracks[i].id
+                Task { await social.playlistRemove(p.id, [tid]) }
+            }
+        }
+        let moveAt: ((Int, Int) -> Void)? = !editable ? nil : { (i: Int, d: Int) -> Void in
+            guard tracks.indices.contains(i) else { return }
+            let tid = tracks[i].id
+            Task { await social.playlistMove(p.id, trackId: tid, delta: d) }
+        }
         ScrollView {
             VStack(spacing: 0) {
                 CollectionHeader(
-                    kind: p.isPublic || p.muse ? tr("Δημόσιο playlist") : tr("Ιδιωτικό playlist"),
+                    kind: p.collaborative ? tr("Συνεργατικό playlist") : (p.isPublic || p.muse ? tr("Δημόσιο playlist") : tr("Ιδιωτικό playlist")),
                     title: ctx,
                     subtitle: [owner, tr("\(tracks.count) τραγούδια"), fmtLong(tracks.reduce(0) { $0 + $1.duration })].filter { !$0.isEmpty }.joined(separator: " · "),
                     color: color
@@ -266,16 +291,33 @@ struct PlaylistView: View {
                         ShareLink(item: MuseLink.playlist(p.id).webURL) {
                             Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
                         }
-                        if own {
-                            Menu {
-                                Button { newName = p.name; renaming = true } label: { Label(tr("Μετονομασία"), systemImage: "pencil") }
-                                Button { store.setPublic(p.id, !p.isPublic) } label: {
-                                    p.isPublic ? Label(tr("Κάνε το ιδιωτικό"), systemImage: "lock") : Label(tr("Κάνε το δημόσιο"), systemImage: "globe")
+                        Menu {
+                            Section {
+                                Button { social.sendItem = .playlist(p, cover: store.playlistCover(p)) } label: { Label(tr("Αποστολή σε φίλο"), systemImage: "paperplane") }
+                                if !p.muse {
+                                    Button { showCollaborators = true } label: { Label(tr("Συνεργάτες"), systemImage: "person.2") }
+                                }
+                                if editable && tracks.count > 1 {
+                                    Button { showOrder = true } label: { Label(tr("Αλλαγή σειράς"), systemImage: "arrow.up.arrow.down") }
+                                }
+                            }
+                            if own {
+                                Section {
+                                    Button { newName = p.name; renaming = true } label: { Label(tr("Μετονομασία"), systemImage: "pencil") }
+                                    Button { store.setPublic(p.id, !p.isPublic) } label: {
+                                        p.isPublic ? Label(tr("Κάνε το ιδιωτικό"), systemImage: "lock") : Label(tr("Κάνε το δημόσιο"), systemImage: "globe")
+                                    }
                                 }
                                 Button(role: .destructive) { confirmDelete = true } label: { Label(tr("Διαγραφή playlist"), systemImage: "trash") }
-                            } label: {
-                                Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
+                            } else if social.canEdit(p) {
+                                Button(role: .destructive) {
+                                    Task {
+                                        if await social.removeCollaborator(p.id, "me") { dismiss() }
+                                    }
+                                } label: { Label(tr("Αποχώρηση από το playlist"), systemImage: "rectangle.portrait.and.arrow.right") }
                             }
+                        } label: {
+                            Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
                         }
                     })
                 )
@@ -286,7 +328,7 @@ struct PlaylistView: View {
                     }
                     .padding(30)
                 }
-                TrackList(tracks: tracks, context: ctx, playlistId: own ? p.id : nil, onRemove: own ? { (i: Int) in removeTrack(p, tracks: tracks, at: i) } : nil)
+                TrackList(tracks: tracks, context: ctx, playlistId: editable ? p.id : nil, onRemove: removeAt, onMove: moveAt)
             }
             .padding(.bottom, 24)
         }
@@ -305,6 +347,8 @@ struct PlaylistView: View {
                 dismiss()
             }
         }
+        .sheet(isPresented: $showCollaborators) { CollaboratorsSheet(playlist: p) }
+        .sheet(isPresented: $showOrder) { PlaylistOrderSheet(playlist: p) }
     }
 
     /// The row index is in the visible list (songs missing from the library are skipped there).

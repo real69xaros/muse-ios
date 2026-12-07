@@ -413,12 +413,16 @@ final class Store: ObservableObject {
         return p.id
     }
 
-    private func update(_ id: String, _ change: (inout Playlist) -> Void) {
+    /// `op`: the server request (default: the whole playlist with PUT). Song edits use the
+    /// fine-grained endpoints, so collaborators editing at the same time don't overwrite each other.
+    private func update(_ id: String, _ change: (inout Playlist) -> Void, op: ((Playlist) async throws -> Void)? = nil) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
         let before = playlists
         change(&playlists[i])
         let p = playlists[i]
-        remote({ self.playlists = before }) { try await self.api.putPlaylist(p) }
+        remote({ self.playlists = before }) {
+            if let op { try await op(p) } else { try await self.api.putPlaylist(p) }
+        }
     }
 
     func addToPlaylist(_ id: String, _ ids: [String]) {
@@ -428,16 +432,24 @@ final class Store: ObservableObject {
             showToast(tr("Υπάρχει ήδη στο playlist"))
             return
         }
-        update(id) { $0.trackIds += new }
+        update(id, { $0.trackIds += new }, op: { _ in
+            _ = try await self.api.call("POST", "/playlists/\(enc(id))/tracks", json: ["trackIds": new])
+        })
         showToast(tr("Προστέθηκε στο \(p.name)"))
     }
 
     func removeFromPlaylist(_ id: String, at offsets: IndexSet) {
-        update(id) { $0.trackIds.remove(atOffsets: offsets) }
+        guard let p = playlists.first(where: { $0.id == id }) else { return }
+        let gone = offsets.filter { p.trackIds.indices.contains($0) }.map { p.trackIds[$0] }
+        update(id, { $0.trackIds.remove(atOffsets: offsets) }, op: { _ in
+            _ = try await self.api.call("DELETE", "/playlists/\(enc(id))/tracks", json: ["trackIds": gone])
+        })
     }
 
     func movePlaylistTracks(_ id: String, from: IndexSet, to: Int) {
-        update(id) { $0.trackIds.move(fromOffsets: from, toOffset: to) }
+        update(id, { $0.trackIds.move(fromOffsets: from, toOffset: to) }, op: { p in
+            _ = try await self.api.call("PUT", "/playlists/\(enc(id))/order", json: ["trackIds": p.trackIds])
+        })
     }
 
     func renamePlaylist(_ id: String, _ name: String) {
