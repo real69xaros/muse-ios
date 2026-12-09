@@ -23,6 +23,8 @@ final class AutoRefresh: ObservableObject {
 
     @AppStorage("ar.enabled") var enabled = false
     @AppStorage("ar.email") var email = ""
+    /// Stage of the last failed sign/install ("login", "device", ...).
+    var lastStage = ""
     @AppStorage("ar.expires") private var storedExpiry: Double = 0
     @AppStorage("ar.last") private var lastRun: Double = 0
     @AppStorage("ar.lastError") var lastError = ""
@@ -164,6 +166,16 @@ final class AutoRefresh: ObservableObject {
     func refresh(force: Bool = false, interactive: Bool = true) async -> Bool {
         guard enabled || force, ready, !running else { return false }
         if !force && !due { return true }
+
+        // Like SideStore: re-sign the whole app with a fresh profile and reinstall it (the
+        // newest version on the server). Not while music plays: reinstalling closes Muse,
+        // so then only the profiles are renewed, which needs no restart.
+        if canUpdate, !Self.isMusicPlaying(), let r = await latestRelease() {
+            if await installUpdate(r, interactive: interactive) { return true }
+            // a login/account problem would fail the same way below
+            if lastStage == "login" || lastStage == "appid" { return false }
+        }
+
         running = true
         status = tr("Ανανέωση…")
         defer { running = false }
@@ -178,7 +190,8 @@ final class AutoRefresh: ObservableObject {
             "device_ip": "10.7.0.1",
             "rp_port": port,
             "anisette_url": anisetteURL,
-        ]
+            "signing": signingConfig ?? NSNull(),
+        ].filter { !($0.value is NSNull) }
         let json = String(data: try! JSONSerialization.data(withJSONObject: cfg), encoding: .utf8)!
         let ctx = Unmanaged.passUnretained(self).toOpaque()
         let interactiveFlag = interactive
@@ -217,7 +230,7 @@ final class AutoRefresh: ObservableObject {
         case "login":
             if error.localizedCaseInsensitiveContains("abort") { return tr("Ακυρώθηκε ο κωδικός 2FA.") }
             if error.contains("-20970") {
-                return tr("Λάθος email ή κωδικός Apple ID. Γράψε ξανά τον κωδικό, ίδιο με αυτόν που έβαλες στο Muse Installer.") + "\n" + error
+                return tr("Η Apple δεν δέχτηκε τη σύνδεση. Τρέξε μία φορά ξανά το Muse Installer στο PC με το ίδιο Apple ID, ώστε το Muse να συνδέεται όπως το iloader.") + "\n" + error
             }
             return tr("Η σύνδεση στο Apple ID απέτυχε. Έλεγξε email και κωδικό.") + "\n" + error
         case "signing":

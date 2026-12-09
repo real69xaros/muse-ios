@@ -32,6 +32,26 @@ extension AutoRefresh {
 
     var canUpdate: Bool { ready && signing != nil }
 
+    /// What MuseRefresh gets from the installer file: the signing key plus the anisette
+    /// server + identity iloader uses on that PC (Data fields as base64). Saved on the phone
+    /// at the first install; the PC is not needed after that.
+    var signingConfig: [String: Any]? {
+        guard let s = signing else { return nil }
+        var d: [String: Any] = [
+            "email": (s["email"] as? String ?? email).lowercased(),
+            "machine_name": s["machine_name"] as? String ?? "iloader",
+            "private_key": (s["private_key"] as? Data ?? Data()).base64EncodedString(),
+        ]
+        if let u = s["anisette_url"] as? String, !u.isEmpty { d["anisette_url"] = u }
+        if let a = s["anisette_state"] as? Data { d["anisette_state"] = a.base64EncodedString() }
+        return d
+    }
+
+    /// The newest release on the server, whatever this app's version.
+    func latestRelease() async -> IOSRelease? {
+        try? await API.shared.get("/app/download/ios.json")
+    }
+
     // MARK: - updates
 
     /// The newest release on the server when it is newer than this app.
@@ -53,7 +73,7 @@ extension AutoRefresh {
 
     @discardableResult
     func installUpdate(_ r: IOSRelease, interactive: Bool = true) async -> Bool {
-        guard canUpdate, !running, let signing else {
+        guard canUpdate, !running, signing != nil else {
             lastError = tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.")
             return false
         }
@@ -90,7 +110,7 @@ extension AutoRefresh {
         let port = await Self.discoverRPPort(timeout: 2) ?? (rpPort > 0 ? rpPort : 49152)
         let cfg: [String: Any] = [
             "data_dir": Self.dataDir.path,
-            "email": email,
+            "email": email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             "password": password,
             "bundle_id": Bundle.main.bundleIdentifier ?? "",
             "pairing_file": pairingFile ?? "",
@@ -98,11 +118,7 @@ extension AutoRefresh {
             "rp_port": port,
             "anisette_url": anisetteURL,
             "ipa_path": ipa.path,
-            "signing": [
-                "email": signing["email"] as? String ?? email,
-                "machine_name": signing["machine_name"] as? String ?? "iloader",
-                "private_key": (signing["private_key"] as? Data ?? Data()).base64EncodedString(),
-            ],
+            "signing": signingConfig ?? [:],
         ]
         let json = String(data: try! JSONSerialization.data(withJSONObject: cfg), encoding: .utf8)!
         let ctx = Unmanaged.passUnretained(self).toOpaque()
@@ -120,6 +136,7 @@ extension AutoRefresh {
             status = tr("Το Muse \(r.version) εγκαταστάθηκε")
             return true
         }
+        lastStage = result["stage"] as? String ?? ""
         lastError = Self.explain(stage: result["stage"] as? String ?? "", error: result["error"] as? String ?? tr("Άγνωστο σφάλμα"))
         status = lastError
         return false

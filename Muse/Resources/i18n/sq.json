@@ -918,5 +918,6 @@
  "Το αρχείο της ενημέρωσης δεν ταιριάζει (SHA-256).": "Skedari i përditësimit nuk përputhet (SHA-256).",
  "Υπογραφή και εγκατάσταση του Muse {}… Το Muse θα κλείσει για λίγο.": "Duke nënshkruar dhe instaluar Muse {}… Muse do të mbyllet për pak.",
  "Χρειάζεστε περισσότερες ακροάσεις τις τελευταίες 30 μέρες για Blend.": "Ju duhen më shumë dëgjime në 30 ditët e fundit për Blend.",
- "Χρειάζεται η δωρεάν εφαρμογή LocalDevVPN (App Store) ανοιχτή. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ.": "Duhet aplikacioni falas LocalDevVPN (App Store) i ndezur. Pairing file e vendos vetë Muse Installer në PC, përndryshe importoje këtu."
+ "Χρειάζεται η δωρεάν εφαρμογή LocalDevVPN (App Store) ανοιχτή. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ.": "Duhet aplikacioni falas LocalDevVPN (App Store) i ndezur. Pairing file e vendos vetë Muse Installer në PC, përndryshe importoje këtu.",
+ "Η Apple δεν δέχτηκε τη σύνδεση. Τρέξε μία φορά ξανά το Muse Installer στο PC με το ίδιο Apple ID, ώστε το Muse να συνδέεται όπως το iloader.": "Apple nuk e pranoi hyrjen. Ekzekuto edhe një herë Muse Installer në PC me të njëjtin Apple ID, që Muse të hyjë njësoj si iloader."
 }

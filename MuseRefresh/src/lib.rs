@@ -73,6 +73,12 @@ struct Signing {
     machine_name: String,
     /// PKCS#8 DER, base64.
     private_key: String,
+    /// From the Muse Installer (first install only): the anisette server iloader uses on
+    /// that PC and its anisette identity (base64), so the phone logs in exactly like iloader.
+    #[serde(default)]
+    anisette_url: Option<String>,
+    #[serde(default)]
+    anisette_state: Option<String>,
 }
 
 fn default_ip() -> String {
@@ -167,7 +173,13 @@ fn init() {
 /// Anisette servers, tried in order: the user's own (if set), iloader's two, SideStore's.
 fn anisette_urls(cfg: &Config) -> Vec<String> {
     let mut v: Vec<String> = cfg.anisette_url.iter().filter(|u| !u.is_empty()).cloned().collect();
-    for u in [DEFAULT_ANISETTE_V3_URL, "https://ani2.iloader.app", "https://ani.sidestore.io"] {
+    // the server iloader used on the PC (mac-ani.jkcoxson.com by default) comes first
+    if let Some(u) = cfg.signing.as_ref().and_then(|s| s.anisette_url.clone()).filter(|u| !u.is_empty()) {
+        if !v.iter().any(|x| x.trim_end_matches('/') == u.trim_end_matches('/')) {
+            v.push(u);
+        }
+    }
+    for u in ["https://mac-ani.jkcoxson.com", DEFAULT_ANISETTE_V3_URL, "https://ani2.iloader.app", "https://ani.sidestore.io"] {
         if !v.iter().any(|x| x.trim_end_matches('/') == u) {
             v.push(u.to_string());
         }
@@ -176,6 +188,8 @@ fn anisette_urls(cfg: &Config) -> Vec<String> {
 }
 
 fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String> {
+    use base64::Engine as _;
+    use isideload::util::storage::SideloadingStorage as _;
     // each server keeps its own provisioning state
     let host: String = url
         .trim_start_matches("https://")
@@ -183,12 +197,22 @@ fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String>
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
         .collect();
-    // "anisette2": fresh state, the old one was provisioned with serial "Muse"
-    let dir = PathBuf::from(&cfg.data_dir).join("anisette2").join(host);
+    // "anisette3": fresh state (older ones were made with serial "Muse" / without the PC identity)
+    let dir = PathBuf::from(&cfg.data_dir).join("anisette3").join(host);
     let _ = std::fs::create_dir_all(&dir);
+    // Start from the PC's anisette identity (the machine Apple knows from iloader), once.
+    // After that the state lives here on the phone and the PC is never needed again.
+    let storage = FsStorage::new(dir.clone());
+    if let Some(state) = cfg.signing.as_ref().and_then(|s| s.anisette_state.as_deref()) {
+        if matches!(storage.retrieve_data("anisette_state"), Ok(None)) {
+            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(state.trim()) {
+                let _ = storage.store_data("anisette_state", &bytes);
+            }
+        }
+    }
     // serial "0" exactly like iloader (it goes out as X-Apple-I-SRL-NO; Apple rejected
     // "Muse" at the init step with -20970)
-    RemoteV3AnisetteProvider::new(url, Box::new(FsStorage::new(dir)), "0".to_string())
+    RemoteV3AnisetteProvider::new(url, Box::new(storage), "0".to_string())
         .map_err(|e| e.to_string())
 }
 
