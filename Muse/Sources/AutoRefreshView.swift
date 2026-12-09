@@ -1,0 +1,171 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Settings → Auto-refresh: keeps Muse signed every 7 days without a PC.
+struct AutoRefreshView: View {
+    @ObservedObject var ar = AutoRefresh.shared
+    @AppStorage("ar.enabled") private var enabled = false
+    @AppStorage("ar.email") private var email = ""
+    @State private var password = AutoRefresh.shared.password
+    @State private var importing = false
+    @State private var checkResult: String?
+    @State private var showAdvanced = false
+    @AppStorage("ar.anisette") private var anisette = ""
+
+    var body: some View {
+        Form {
+            Section {
+                statusRow
+                if let last = ar.lastRefresh {
+                    LabeledContent(tr("Τελευταία ανανέωση"), value: last.formatted(date: .abbreviated, time: .shortened))
+                }
+                if !ar.lastError.isEmpty {
+                    Text(ar.lastError).font(.footnote).foregroundColor(.red)
+                }
+                Button {
+                    Task { await ar.refresh(force: true) }
+                } label: {
+                    HStack {
+                        Label(ar.running ? tr("Ανανέωση…") : tr("Ανανέωση τώρα"), systemImage: "arrow.clockwise")
+                        if ar.running { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(ar.running || !ar.ready)
+            } footer: {
+                Text(tr("Με δωρεάν Apple ID το Muse θέλει νέα υπογραφή κάθε 7 ημέρες. Αυτό γίνεται εδώ στο κινητό, χωρίς υπολογιστή."))
+            }
+
+            Section {
+                Toggle(tr("Αυτόματη ανανέωση"), isOn: $enabled)
+                    .onChange(of: enabled) { on in
+                        if on { ar.scheduleReminder(); AutoRefresh.scheduleBackground() }
+                    }
+                TextField(tr("Apple ID (email)"), text: $email)
+                    .textContentType(.username).keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField(tr("Κωδικός Apple ID"), text: $password)
+                    .textContentType(.password)
+                    .onSubmit { ar.password = password }
+                    .onChange(of: password) { ar.password = $0 }
+            } header: {
+                Text("Apple ID")
+            } footer: {
+                Text(tr("Το ίδιο Apple ID με το οποίο εγκαταστάθηκε το Muse. Ο κωδικός μένει μόνο στο Keychain του κινητού και πηγαίνει μόνο στην Apple."))
+            }
+
+            Section {
+                if let kind = ar.pairingKind {
+                    Label(tr("Pairing file: \(kind)"), systemImage: "checkmark.seal.fill").foregroundColor(.green)
+                } else {
+                    Label(tr("Δεν υπάρχει pairing file"), systemImage: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                }
+                Button { importing = true } label: { Label(tr("Εισαγωγή pairing file"), systemImage: "doc.badge.plus") }
+                Button {
+                    checkResult = tr("Έλεγχος…")
+                    Task { checkResult = await checkDevice() }
+                } label: { Label(tr("Έλεγχος σύνδεσης με το iPhone"), systemImage: "antenna.radiowaves.left.and.right") }
+                .disabled(ar.pairingFile == nil)
+                if let r = checkResult { Text(r).font(.footnote).foregroundColor(Theme.muted) }
+            } header: {
+                Text(tr("Σύνδεση"))
+            } footer: {
+                Text(tr("Χρειάζεται η δωρεάν εφαρμογή LocalDevVPN (App Store) ανοιχτή. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ."))
+            }
+
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(tr("Για να γίνεται τελείως μόνο του:")).font(.subheadline.weight(.semibold))
+                    Text(tr("1. Συντομεύσεις → Αυτοματισμός → Νέος → Ώρα της ημέρας (π.χ. 04:00, κάθε μέρα)."))
+                    Text(tr("2. Ενέργειες: «Σύνδεση VPN» (LocalDevVPN) και μετά «Refresh Muse»."))
+                    Text(tr("3. Διάλεξε «Εκτέλεση αμέσως»."))
+                }
+                .font(.footnote)
+            } header: {
+                Text(tr("Συντομεύσεις"))
+            }
+
+            Section {
+                DisclosureGroup(tr("Για προχωρημένους"), isExpanded: $showAdvanced) {
+                    TextField(tr("Anisette server (κενό = προεπιλογή)"), text: $anisette)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().font(.footnote)
+                    LabeledContent("Bundle ID", value: Bundle.main.bundleIdentifier ?? "-").font(.footnote)
+                }
+            }
+        }
+        .navigationTitle(tr("Αυτόματη ανανέωση"))
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.propertyList, .xml, .data]) { res in
+            if case .success(let url) = res {
+                checkResult = ar.importPairing(from: url) ? tr("Το pairing file αποθηκεύτηκε") : tr("Δεν είναι έγκυρο pairing file")
+            }
+        }
+    }
+
+    @ViewBuilder private var statusRow: some View {
+        if let d = ar.daysLeft, let exp = ar.expiry {
+            let color: Color = d > 3 ? .green : d > 1 ? .orange : .red
+            VStack(alignment: .leading, spacing: 4) {
+                Label(d > 0 ? tr("Ισχύει για \(Int(d.rounded(.down))) ημέρες ακόμα") : tr("Έληξε"), systemImage: d > 0 ? "checkmark.shield.fill" : "xmark.shield.fill")
+                    .foregroundColor(color).font(.headline)
+                Text(tr("Λήγει: \(exp.formatted(date: .abbreviated, time: .shortened))")).font(.footnote).foregroundColor(Theme.muted)
+            }
+        } else {
+            Label(tr("Άγνωστη λήξη (εγκατάσταση χωρίς profile)"), systemImage: "questionmark.circle")
+        }
+    }
+
+    private func checkDevice() async -> String {
+        let port = await AutoRefresh.discoverRPPort(timeout: 2) ?? 49152
+        let cfg: [String: Any] = ["data_dir": AutoRefresh.dataDir.path, "email": "", "password": "", "bundle_id": "",
+                                  "pairing_file": ar.pairingFile ?? "", "device_ip": "10.7.0.1", "rp_port": port]
+        let json = String(data: try! JSONSerialization.data(withJSONObject: cfg), encoding: .utf8)!
+        let r: [String: Any] = await Task.detached {
+            let out = json.withCString { mr_check_device($0) }
+            let s = String(cString: out)
+            mr_free(out)
+            return (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:]
+        }.value
+        if r["ok"] as? Bool == true { return tr("Η σύνδεση δουλεύει ✓") }
+        return AutoRefresh.explain(stage: "device", error: r["error"] as? String ?? "")
+    }
+}
+
+/// Apple's 2FA code prompt during a refresh.
+struct CodeSheet: View {
+    let prompt: AutoRefresh.CodePrompt
+    @State private var code = ""
+    @ObservedObject var ar = AutoRefresh.shared
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(tr("Κωδικός 6 ψηφίων"), text: $code)
+                        .keyboardType(.numberPad).textContentType(.oneTimeCode).font(.title2.monospacedDigit())
+                    Button(tr("Συνέχεια")) { ar.submitCode(code) }.disabled(code.count < 6)
+                } footer: {
+                    Text(prompt.sms ? tr("Η Apple έστειλε κωδικό με SMS.") : tr("Η Apple έστειλε κωδικό στις συσκευές σου."))
+                }
+                if let e = prompt.lastError, !e.isEmpty {
+                    Text(e).foregroundColor(.red).font(.footnote)
+                }
+                Section {
+                    Button(tr("Στείλε στις συσκευές μου")) { ar.sendToDevices() }
+                    ForEach(prompt.numbers, id: \.id) { n in
+                        Button(tr("SMS στο \(n.number)")) { ar.sendSMS(n.id) }
+                    }
+                }
+            }
+            .navigationTitle(tr("Κωδικός Apple ID"))
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Άκυρο")) { ar.cancelCode() } } }
+        }
+        .interactiveDismissDisabled()
+    }
+}
+
+/// Shows Apple's 2FA prompt whenever an auto-refresh needs it.
+struct AutoRefreshPrompt: ViewModifier {
+    @ObservedObject var ar = AutoRefresh.shared
+    func body(content: Content) -> some View {
+        content.background(Color.clear.sheet(item: $ar.codePrompt) { p in CodeSheet(prompt: p) })
+    }
+}

@@ -4,3 +4,4 @@ Payload/
 *.ipa
 build.log
 .DS_Store
+MuseRefresh/target/

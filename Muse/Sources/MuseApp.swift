@@ -17,6 +17,8 @@ struct MuseApp: App {
         L10n.lang = L10n.initial()
         _store = StateObject(wrappedValue: Store())
         _player = StateObject(wrappedValue: Player())
+        // 7-day signature refresh without a PC (Settings → Auto-refresh)
+        AutoRefresh.registerBackground()
         // iOS 26+: the system's Liquid Glass bars. Before that: dark, Muse-coloured bars.
         guard !Native.glass else { return }
         let nav = UINavigationBarAppearance()
@@ -55,6 +57,8 @@ struct MuseApp: App {
                 .onReceive(store.$library.receive(on: DispatchQueue.main)) { _ in retryPending() }
                 .onChange(of: store.loadingLibrary) { _ in retryPending() }
                 .onChange(of: store.phase) { _ in retryPending() }
+                // Apple's 2FA prompt for an auto-refresh, over whatever is on screen
+                .modifier(AutoRefreshPrompt())
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
@@ -62,6 +66,7 @@ struct MuseApp: App {
                     await store.syncNow()
                     await social.refreshAll()
                 }
+                Task { await AutoRefresh.shared.refresh() }
             }
         }
     }

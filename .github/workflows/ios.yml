@@ -22,6 +22,24 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
+      # On-device 7-day refresh library (MuseRefresh/, Rust: isideload + idevice)
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            MuseRefresh/target
+          key: muserefresh-${{ hashFiles('MuseRefresh/Cargo.lock') }}
+
+      - name: Build MuseRefresh (Rust, aarch64-apple-ios)
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        run: |
+          rustup target add aarch64-apple-ios
+          cd MuseRefresh
+          cargo build --release --locked --target aarch64-apple-ios
+          ls -la target/aarch64-apple-ios/release/libmuserefresh.a
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen

@@ -223,6 +223,22 @@ struct SettingsView: View {
                 Text(tr("Σβήνει τον λογαριασμό και όλα τα δεδομένα του σε όλες τις συσκευές. Εκεί μπορείς να κατεβάσεις και αντίγραφο των δεδομένων σου."))
             }
 
+            // ---------- 7-day signature (free Apple ID) ----------
+            Section {
+                NavigationLink { AutoRefreshView() } label: {
+                    HStack {
+                        Label(tr("Αυτόματη ανανέωση"), systemImage: "arrow.triangle.2.circlepath")
+                        Spacer()
+                        if let d = AutoRefresh.shared.daysLeft {
+                            Text(d > 0 ? tr("\(Int(d.rounded(.down))) ημ.") : tr("Έληξε"))
+                                .foregroundColor(d > 3 ? Theme.muted : .orange)
+                        }
+                    }
+                }
+            } footer: {
+                Text(tr("Ανανεώνει την υπογραφή των 7 ημερών εδώ στο κινητό, χωρίς υπολογιστή."))
+            }
+
             // ---------- about ----------
             Section(tr("Σχετικά")) {
                 LabeledContent("Muse για iPhone", value: store.appVersion)
