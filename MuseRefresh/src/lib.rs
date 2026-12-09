@@ -252,10 +252,33 @@ type Keep = Option<Box<dyn std::any::Any + Send>>;
 async fn misagent(cfg: &Config) -> Result<(MisagentClient, Keep), String> {
     let ip: IpAddr = cfg.device_ip.parse().map_err(|e| format!("bad device ip: {e}"))?;
     let bytes = cfg.pairing_file.as_bytes();
+    // iloader / the Muse Installer write one plist with both the RPPairing and the
+    // lockdown keys. RPPairing first (the only way on iOS 26.4+ / 27), lockdown as fallback.
+    let rp = RpPairingFile::from_bytes(bytes).ok();
+    let lockdown = PairingFile::from_bytes(bytes).ok();
+    let mut errors = Vec::new();
+    if let Some(rp) = rp {
+        match rp_misagent(ip, cfg.rp_port, rp).await {
+            Ok(c) => return Ok(c),
+            Err(e) => errors.push(e),
+        }
+    }
+    if let Some(pf) = lockdown {
+        match lockdown_misagent(ip, pf).await {
+            Ok(c) => return Ok(c),
+            Err(e) => errors.push(e),
+        }
+    }
+    if errors.is_empty() {
+        return Err("Pairing file unreadable".into());
+    }
+    Err(errors.join(" / "))
+}
 
-    // RPPairing file (iOS 26.4+ / 27): tunnel through remotepairingd, then RSD.
-    if let Ok(mut rp) = RpPairingFile::from_bytes(bytes) {
-        let addr = SocketAddr::new(ip, cfg.rp_port);
+/// RPPairing: tunnel through remotepairingd, then misagent over RSD.
+async fn rp_misagent(ip: IpAddr, rp_port: u16, mut rp: RpPairingFile) -> Result<(MisagentClient, Keep), String> {
+    {
+        let addr = SocketAddr::new(ip, rp_port);
         let stream = tokio::time::timeout(
             std::time::Duration::from_secs(8),
             tokio::net::TcpStream::connect(addr),
@@ -295,8 +318,10 @@ async fn misagent(cfg: &Config) -> Result<(MisagentClient, Keep), String> {
         return Ok((client, Some(Box::new((adapter, hs)))));
     }
 
-    // Classic lockdown pairing file over the VPN.
-    let pf = PairingFile::from_bytes(bytes).map_err(|e| format!("Pairing file unreadable: {e}"))?;
+}
+
+/// Classic lockdown pairing file over the VPN (iOS up to 26.x).
+async fn lockdown_misagent(ip: IpAddr, pf: PairingFile) -> Result<(MisagentClient, Keep), String> {
     let provider = TcpProvider {
         addr: ip,
         scope_id: None,

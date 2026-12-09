@@ -61,8 +61,8 @@ final class AutoRefresh: ObservableObject {
     var due: Bool { (daysLeft ?? 0) <= 3 }
 
     var password: String {
-        get { Keychain.read("ar.password") ?? "" }
-        set { Keychain.write("ar.password", newValue); objectWillChange.send() }
+        get { SecretStore.read("ar.password") ?? "" }
+        set { SecretStore.write("ar.password", newValue); objectWillChange.send() }
     }
 
     var ready: Bool { !email.isEmpty && !password.isEmpty && pairingFile != nil }
@@ -111,7 +111,8 @@ final class AutoRefresh: ObservableObject {
 
     var pairingKind: String? {
         guard let p = pairingFile else { return nil }
-        return p.contains("HostCertificate") ? "Lockdown" : "RPPairing"
+        let rp = p.contains("<key>public_key</key>"), ld = p.contains("HostCertificate")
+        return rp && ld ? "RPPairing + Lockdown" : rp ? "RPPairing" : "Lockdown"
     }
 
     private static func readPairing(_ url: URL) -> String? {
@@ -353,9 +354,11 @@ struct MuseShortcuts: AppShortcutsProvider {
 
 // MARK: - Keychain
 
-enum Keychain {
+/// The Apple ID password for auto-refresh (separate from the login token in API.swift).
+enum SecretStore {
+    private static let service = "space.usemuse.muse.refresh"
     static func write(_ key: String, _ value: String) {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
         SecItemDelete(q as CFDictionary)
         guard !value.isEmpty else { return }
         var add = q
@@ -365,7 +368,7 @@ enum Keychain {
     }
 
     static func read(_ key: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key,
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key,
                                 kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var out: AnyObject?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
