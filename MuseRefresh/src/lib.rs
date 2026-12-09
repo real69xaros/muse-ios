@@ -183,9 +183,12 @@ fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String>
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
         .collect();
-    let dir = PathBuf::from(&cfg.data_dir).join("anisette").join(host);
+    // "anisette2": fresh state, the old one was provisioned with serial "Muse"
+    let dir = PathBuf::from(&cfg.data_dir).join("anisette2").join(host);
     let _ = std::fs::create_dir_all(&dir);
-    RemoteV3AnisetteProvider::new(url, Box::new(FsStorage::new(dir)), "Muse".to_string())
+    // serial "0" exactly like iloader (it goes out as X-Apple-I-SRL-NO; Apple rejected
+    // "Muse" at the init step with -20970)
+    RemoteV3AnisetteProvider::new(url, Box::new(FsStorage::new(dir)), "0".to_string())
         .map_err(|e| e.to_string())
 }
 
