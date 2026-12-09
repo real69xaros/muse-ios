@@ -149,34 +149,73 @@ fn init() {
     });
 }
 
-fn anisette(cfg: &Config) -> Result<RemoteV3AnisetteProvider, String> {
-    let dir = PathBuf::from(&cfg.data_dir);
+/// Anisette servers, tried in order: the user's own (if set), iloader's two, SideStore's.
+fn anisette_urls(cfg: &Config) -> Vec<String> {
+    let mut v: Vec<String> = cfg.anisette_url.iter().filter(|u| !u.is_empty()).cloned().collect();
+    for u in [DEFAULT_ANISETTE_V3_URL, "https://ani2.iloader.app", "https://ani.sidestore.io"] {
+        if !v.iter().any(|x| x.trim_end_matches('/') == u) {
+            v.push(u.to_string());
+        }
+    }
+    v
+}
+
+fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String> {
+    // each server keeps its own provisioning state
+    let host: String = url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
+        .collect();
+    let dir = PathBuf::from(&cfg.data_dir).join("anisette").join(host);
     let _ = std::fs::create_dir_all(&dir);
-    let url = cfg
-        .anisette_url
-        .clone()
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| DEFAULT_ANISETTE_V3_URL.to_string());
-    RemoteV3AnisetteProvider::new(&url, Box::new(FsStorage::new(dir)), "Muse".to_string())
+    RemoteV3AnisetteProvider::new(url, Box::new(FsStorage::new(dir)), "Muse".to_string())
         .map_err(|e| e.to_string())
 }
 
+/// Wrong password, cancelled 2FA and the like: another anisette server won't help.
+fn is_account_error(e: &str) -> bool {
+    let l = e.to_lowercase();
+    ["abort", "-20101", "password", "incorrect", "locked", "-22406"].iter().any(|k| l.contains(k))
+}
+
 async fn login(cfg: &Config, cb: Cb) -> Result<AppleAccount, String> {
-    let ask = move |p: TwoFactorCallbackParams| {
-        let cb = cb;
-        async move {
-            // the Swift side blocks on a semaphore; keep that off the async workers
-            let r = tokio::task::spawn_blocking(move || cb.ask(&p))
-                .await
-                .unwrap_or(TwoFactorCallbackResponse::Abort);
-            Ok::<_, rootcause::Report>(r)
+    let mut errors = Vec::new();
+    for url in anisette_urls(cfg) {
+        let ask = move |p: TwoFactorCallbackParams| {
+            let cb = cb;
+            async move {
+                // the Swift side blocks on a semaphore; keep that off the async workers
+                let r = tokio::task::spawn_blocking(move || cb.ask(&p))
+                    .await
+                    .unwrap_or(TwoFactorCallbackResponse::Abort);
+                Ok::<_, rootcause::Report>(r)
+            }
+        };
+        let provider = match anisette(cfg, &url) {
+            Ok(p) => p,
+            Err(e) => {
+                errors.push(format!("{url}: {e}"));
+                continue;
+            }
+        };
+        match AppleAccount::builder(&cfg.email)
+            .anisette_provider(provider)
+            .login(&cfg.password, ask)
+            .await
+        {
+            Ok(a) => return Ok(a),
+            Err(e) => {
+                let e = e.to_string();
+                if is_account_error(&e) {
+                    return Err(e);
+                }
+                errors.push(format!("{url}: {e}"));
+            }
         }
-    };
-    AppleAccount::builder(&cfg.email)
-        .anisette_provider(anisette(cfg)?)
-        .login(&cfg.password, ask)
-        .await
-        .map_err(|e| e.to_string())
+    }
+    Err(errors.join("\n"))
 }
 
 /// Profiles to install: the main app ID plus any extension IDs under it.
