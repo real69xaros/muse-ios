@@ -316,9 +316,15 @@ struct DownloadsView: View {
                     Text(p).font(.subheadline).foregroundColor(Theme.muted).padding(.bottom, 6)
                 }
                 PlayRow(
-                    shuffleOn: player.shuffle != .off, playing: false,
-                    onShuffle: { player.toggleShuffle() },
-                    onPlay: { player.play(ids: tracks.map { $0.id }, start: player.shuffle == .off ? 0 : nil, context: tr("Λήψεις")) }
+                    shuffleOn: player.shuffle != .off,
+                    playing: isPlaying(player, context: tr("Λήψεις"), ids: tracks.map { $0.id }),
+                    onShuffle: { shufflePlay(player, ids: tracks.map { $0.id }, context: tr("Λήψεις")) },
+                    onPlay: {
+                        let ids = tracks.map { $0.id }
+                        let ctx = tr("Λήψεις")
+                        if isPlaying(player, context: ctx, ids: ids) { player.pause() }
+                        else { player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) }
+                    }
                 )
                 if tracks.isEmpty {
                     Text(tr("Κατέβασε albums, playlists ή τα Αγαπημένα με το ⬇")).font(.subheadline).foregroundColor(Theme.muted).padding(30)

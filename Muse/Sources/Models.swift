@@ -526,6 +526,7 @@ func chartTitle(_ p: Playlist) -> String {
     switch p.key {
     case "top50_global": return tr("Top 50 Παγκόσμια")
     case "top50_greece": return tr("Top 50 Ελλάδα")
+    case "top50_muse": return "Muse Top 50"
     case "viral": return "Viral 50"
     case "hiphop": return "Hip-Hop Central"
     case "greek_hiphop": return tr("Ελληνικό Rap")
@@ -543,6 +544,7 @@ func chartDesc(_ p: Playlist) -> String {
     switch p.key {
     case "top50_global": return tr("Τα 50 τραγούδια που ακούγονται περισσότερο στο Muse αυτή τη στιγμή.")
     case "top50_greece": return tr("Τα 50 πιο δημοφιλή ελληνικά τραγούδια στο Muse.")
+    case "top50_muse": return tr("Τα 50 τραγούδια που ακούγονται περισσότερο από όλους στο Muse.")
     case "viral": return tr("Τα τραγούδια που ανεβαίνουν πιο γρήγορα αυτή την εβδομάδα.")
     case "hiphop": return tr("Το καλύτερο hip-hop και rap του Muse.")
     case "greek_hiphop": return tr("Τα πιο δυνατά ελληνικά rap κομμάτια.")
