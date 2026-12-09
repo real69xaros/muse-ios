@@ -171,7 +171,7 @@ final class AutoRefresh: ObservableObject {
         let port = await Self.discoverRPPort(timeout: 2) ?? (rpPort > 0 ? rpPort : 49152)
         let cfg: [String: Any] = [
             "data_dir": Self.dataDir.path,
-            "email": email,
+            "email": email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             "password": password,
             "bundle_id": Bundle.main.bundleIdentifier ?? "",
             "pairing_file": pairingFile ?? "",
@@ -216,6 +216,9 @@ final class AutoRefresh: ObservableObject {
             return tr("Δεν βρέθηκε το iPhone. Άνοιξε το LocalDevVPN και ξαναδοκίμασε.") + "\n" + error
         case "login":
             if error.localizedCaseInsensitiveContains("abort") { return tr("Ακυρώθηκε ο κωδικός 2FA.") }
+            if error.contains("-20970") {
+                return tr("Λάθος email ή κωδικός Apple ID. Γράψε ξανά τον κωδικό, ίδιο με αυτόν που έβαλες στο Muse Installer.") + "\n" + error
+            }
             return tr("Η σύνδεση στο Apple ID απέτυχε. Έλεγξε email και κωδικό.") + "\n" + error
         case "signing":
             return tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.") + "\n" + error

@@ -215,7 +215,8 @@ async fn login(cfg: &Config, cb: Cb) -> Result<AppleAccount, String> {
                 continue;
             }
         };
-        match AppleAccount::builder(&cfg.email)
+        // same as iloader: Apple ID in lowercase (SRP uses it as typed, -20970 otherwise)
+        match AppleAccount::builder(&cfg.email.trim().to_lowercase())
             .anisette_provider(provider)
             .login(&cfg.password, ask)
             .await
