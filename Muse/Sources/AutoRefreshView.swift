@@ -35,7 +35,12 @@ struct AutoRefreshView: View {
                 }
                 .disabled(ar.running || !ar.ready)
             } footer: {
-                Text(tr("Με δωρεάν Apple ID το Muse θέλει νέα υπογραφή κάθε 7 ημέρες. Αυτό γίνεται εδώ στο κινητό, χωρίς υπολογιστή."))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(tr("Με δωρεάν Apple ID το Muse θέλει νέα υπογραφή κάθε 7 ημέρες. Αυτό γίνεται εδώ στο κινητό, χωρίς υπολογιστή."))
+                    if let u = URL(string: "sidestore://"), UIApplication.shared.canOpenURL(u) {
+                        Text(tr("Έχεις SideStore: αυτό ήδη ανανεώνει και ενημερώνει το Muse, οπότε δεν χρειάζεται να ενεργοποιήσεις τίποτα εδώ."))
+                    }
+                }
             }
 
             Section {
