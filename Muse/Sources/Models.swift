@@ -109,6 +109,12 @@ func splitArtists(_ s: String) -> [String] {
     return out
 }
 
+struct BlendUser: Codable, Hashable, Identifiable {
+    var id: String = ""
+    var name: String = ""
+    var avatarUrl: String?
+}
+
 struct Playlist: Codable, Hashable, Identifiable {
     var id: String
     var name: String
@@ -117,6 +123,12 @@ struct Playlist: Codable, Hashable, Identifiable {
     var ownerId: String
     var ownerName: String
     var muse: Bool
+    /// Live mutual-friend Blend (virtual playlist).
+    var blend = false
+    var matchPercent: Int?
+    var periodDays: Int?
+    var users: [BlendUser] = []
+    var message: String?
     var key: String
     var colors: [String]
     var saved: Bool
@@ -127,7 +139,7 @@ struct Playlist: Codable, Hashable, Identifiable {
     var myRole: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, trackIds, ownerId, ownerName, muse, key, colors, saved, imageUrl, ownerAvatar, collaborative, myRole
+        case id, name, trackIds, ownerId, ownerName, muse, blend, matchPercent, periodDays, users, message, key, colors, saved, imageUrl, ownerAvatar, collaborative, myRole
         case isPublic = "public"
     }
 
@@ -155,6 +167,11 @@ struct Playlist: Codable, Hashable, Identifiable {
         ownerId = c.v(.ownerId, "")
         ownerName = c.v(.ownerName, "")
         muse = c.v(.muse, false)
+        blend = c.v(.blend, false)
+        matchPercent = c.opt(.matchPercent)
+        periodDays = c.opt(.periodDays)
+        users = c.v(.users, [])
+        message = c.opt(.message)
         key = c.v(.key, "")
         colors = c.v(.colors, [])
         saved = c.v(.saved, false)
@@ -261,6 +278,19 @@ struct Lyrics: Decodable {
 struct ArtistInfo: Decodable {
     var bio: String?
     var imageUrl: String?
+}
+
+/// GET /library/streams — global stream counts for artist / album UIs.
+struct StreamsResp: Decodable {
+    var version: Int64 = 0
+    var streams: [String: Int64] = [:]
+    enum CodingKeys: String, CodingKey { case version, streams }
+    init() {}
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        version = c.v(.version, 0)
+        streams = c.v(.streams, [:])
+    }
 }
 
 /// One listen, for the server's listening stats (same as the desktop and Android apps).
@@ -526,7 +556,7 @@ func chartDesc(_ p: Playlist) -> String {
     }
 }
 
-func playlistTitle(_ p: Playlist) -> String { p.muse ? chartTitle(p) : p.name }
+func playlistTitle(_ p: Playlist) -> String { p.muse && !p.blend ? chartTitle(p) : p.name }
 
 func fmtTime(_ s: Double) -> String {
     guard s.isFinite, s > 0 else { return "0:00" }

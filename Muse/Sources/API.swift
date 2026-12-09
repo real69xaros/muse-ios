@@ -231,4 +231,11 @@ final class API {
         if code == 202 || data.isEmpty { return nil }
         return try decoder.decode(Auth.self, from: data)
     }
+
+    /// Global stream counts (Spotify-style). Empty `streams` when `v` is still current.
+    func streams(_ ids: [String], v: Int64 = 0) async throws -> StreamsResp {
+        guard !ids.isEmpty else { return StreamsResp() }
+        let q = ids.prefix(250).map(enc).joined(separator: ",")
+        return try await get("/library/streams?ids=\(q)&v=\(v)")
+    }
 }

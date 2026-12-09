@@ -92,12 +92,34 @@ final class Memo<Value> {
 
 /* ---------------- song rows ---------------- */
 
+func fmtStreams(_ n: Int64?) -> String {
+    guard let n else { return "—" }
+    if n < 100 { return "<100" }
+    let f = NumberFormatter()
+    f.numberStyle = .decimal
+    f.locale = Locale(identifier: "el_GR")
+    return f.string(from: NSNumber(value: n)) ?? "\(n)"
+}
+
+struct StreamLabel: View {
+    @EnvironmentObject var store: Store
+    let id: String
+    var body: some View {
+        Text(fmtStreams(store.streams[id]))
+            .font(.caption.monospacedDigit())
+            .foregroundColor(Theme.muted)
+            .contentTransition(.numericText())
+            .animation(.easeOut(duration: 0.42), value: store.streams[id])
+    }
+}
+
 struct TrackRow: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var player: Player
     let track: Track
     var number: Int? = nil
     var showCover = true
+    var showStreams = false
     /// Own playlist this row belongs to (adds "Remove from this playlist").
     var playlistId: String? = nil
     var onRemove: (() -> Void)? = nil
@@ -128,6 +150,7 @@ struct TrackRow: View {
                     DownloadedMark(id: track.id)
                     Text(track.artist).font(.subheadline).foregroundColor(Theme.muted).lineLimit(1)
                 }
+                if showStreams { StreamLabel(id: track.id) }
             }
             Spacer(minLength: 4)
             if store.isLiked(track.id) {
@@ -276,6 +299,7 @@ struct TrackList: View {
     let context: String
     var numbered = false
     var showCover = true
+    var showStreams = false
     var playlistId: String? = nil
     var onRemove: ((Int) -> Void)? = nil
     /// (row, -1 | +1): Move up / Move down.
@@ -286,7 +310,7 @@ struct TrackList: View {
         LazyVStack(alignment: .leading, spacing: 4) {
             ForEach(Array(tracks.prefix(limit).enumerated()), id: \.offset) { i, t in
                 TrackRow(
-                    track: t, number: numbered ? (i + 1) : nil, showCover: showCover, playlistId: playlistId,
+                    track: t, number: numbered ? (i + 1) : nil, showCover: showCover, showStreams: showStreams, playlistId: playlistId,
                     onRemove: onRemove.map { f in { f(i) } },
                     onMove: onMove.map { f in { d in f(i, d) } }
                 ) {

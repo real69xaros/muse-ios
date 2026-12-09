@@ -131,6 +131,9 @@ final class Store: ObservableObject {
     @Published var recentAlbums: [String] = []
     @Published var recentTracks: [String] = []
     @Published var plays: [String: Int] = [:]
+    /// Global stream counts for artist / album pages (Spotify-style).
+    @Published var streams: [String: Int64] = [:]
+    private var streamsV: Int64 = 0
     @Published var lang: String = L10n.lang
     @Published var theme = ThemePref()
     /// A newer iPhone version published on the server (data/updates/ios.json).
@@ -347,6 +350,28 @@ final class Store: ObservableObject {
     }
 
     /* ---------------- toasts ---------------- */
+
+    /// Poll global stream counts for artist / album pages until the task is cancelled.
+    func watchStreams(_ ids: [String]) async {
+        let uniq = Array(Set(ids)).prefix(250).map { $0 }
+        guard !uniq.isEmpty else { return }
+        var v = streamsV
+        while !Task.isCancelled {
+            do {
+                let r = try await api.streams(uniq, v: v)
+                if r.version != v || !r.streams.isEmpty {
+                    v = r.version
+                    streamsV = v
+                    if !r.streams.isEmpty {
+                        var next = streams
+                        for (k, n) in r.streams { next[k] = n }
+                        withAnimation(.easeOut(duration: 0.42)) { streams = next }
+                    }
+                }
+            } catch {}
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+        }
+    }
 
     func showToast(_ s: String) {
         toast = s

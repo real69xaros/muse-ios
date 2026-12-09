@@ -202,7 +202,7 @@ struct PlaylistArt: View {
     var size: CGFloat
 
     var body: some View {
-        if p.muse {
+        if p.muse && !p.blend {
             ChartArt(p: p, size: size)
         } else {
             Cover(path: store.playlistCover(p), seed: p.id, size: size)

@@ -53,7 +53,7 @@ struct AlbumView: View {
                             }
                         })
                     )
-                    TrackList(tracks: al.tracks, context: ctx, numbered: true, showCover: false)
+                    TrackList(tracks: al.tracks, context: ctx, numbered: true, showCover: false, showStreams: true)
                     let more = (store.library.artists[al.artistKey]?.albums ?? []).filter { $0 != al.key }.compactMap { store.library.albums[$0] }
                     if !more.isEmpty {
                         Shelf(title: tr("Περισσότερα από \(al.artist)")) {
@@ -63,6 +63,7 @@ struct AlbumView: View {
                 }
                 .padding(.bottom, 24)
             }
+            .task(id: ids) { await store.watchStreams(ids) }
             .modifier(CoverColor(path: al.cover, color: $color))
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
@@ -94,6 +95,7 @@ struct ArtistView: View {
                 ar.tracks.sorted { (plays[$0.id] ?? 0, $0.year ?? 0) > (plays[$1.id] ?? 0, $1.year ?? 0) }
             }
             let ids = ar.tracks.map { $0.id }
+            let shown = Array(popular.prefix(showAllPopular ? 30 : 5))
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ZStack(alignment: .bottomLeading) {
@@ -144,7 +146,7 @@ struct ArtistView: View {
                     )
 
                     SectionTitle(title: tr("Δημοφιλή"))
-                    TrackList(tracks: Array(popular.prefix(showAllPopular ? 30 : 5)), context: ar.name, numbered: true)
+                    TrackList(tracks: shown, context: ar.name, numbered: true, showStreams: true)
                     if popular.count > 5 {
                         Button(showAllPopular ? tr("Λιγότερα") : tr("Δες περισσότερα")) { showAllPopular.toggle() }
                             .font(.subheadline.weight(.bold)).foregroundColor(Theme.muted).padding(.horizontal, 16).padding(.top, 6)
@@ -185,6 +187,7 @@ struct ArtistView: View {
                 .padding(.bottom, 24)
             }
             .ignoresSafeArea(edges: .top)
+            .task(id: shown.map(\.id)) { await store.watchStreams(shown.map(\.id)) }
             .modifier(CoverColor(path: ar.cover, color: $color))
             .background(Theme.bg)
             .navigationBarTitleDisplayMode(.inline)
@@ -247,9 +250,18 @@ struct PlaylistView: View {
         let tracks = store.playlistTracks(p)
         let ids = tracks.map { $0.id }
         let own = store.isOwn(p.id)
-        let editable = own || social.canEdit(p)
+        let editable = !p.blend && (own || social.canEdit(p))
         let ctx = playlistTitle(p)
-        let owner = p.muse ? "Muse" : (own ? (store.user?.name ?? "") : p.ownerName)
+        let owner = p.muse && !p.blend ? "Muse" : (own ? (store.user?.name ?? "") : p.ownerName)
+        let blendSub: String = {
+            if !p.blend { return "" }
+            var parts: [String] = p.users.map(\.name).filter { !$0.isEmpty }
+            if let m = p.matchPercent { parts.append("\(m)% match") }
+            parts.append(tr("\(tracks.count) τραγούδια"))
+            let dur = fmtLong(tracks.reduce(0) { $0 + $1.duration })
+            if !dur.isEmpty && !tracks.isEmpty { parts.append(dur) }
+            return parts.joined(separator: " · ")
+        }()
         let removeAt: ((Int) -> Void)? = !editable ? nil : { (i: Int) -> Void in
             if own {
                 removeTrack(p, tracks: tracks, at: i)
@@ -266,14 +278,16 @@ struct PlaylistView: View {
         ScrollView {
             VStack(spacing: 0) {
                 CollectionHeader(
-                    kind: p.collaborative ? tr("Συνεργατικό playlist") : (p.isPublic || p.muse ? tr("Δημόσιο playlist") : tr("Ιδιωτικό playlist")),
+                    kind: p.blend ? tr("Blend · τελευταίες 30 μέρες") : (p.collaborative ? tr("Συνεργατικό playlist") : (p.isPublic || p.muse ? tr("Δημόσιο playlist") : tr("Ιδιωτικό playlist"))),
                     title: ctx,
-                    subtitle: [owner, tr("\(tracks.count) τραγούδια"), fmtLong(tracks.reduce(0) { $0 + $1.duration })].filter { !$0.isEmpty }.joined(separator: " · "),
+                    subtitle: p.blend ? blendSub : [owner, tr("\(tracks.count) τραγούδια"), fmtLong(tracks.reduce(0) { $0 + $1.duration })].filter { !$0.isEmpty }.joined(separator: " · "),
                     color: color
                 ) {
                     PlaylistArt(p: p, size: 230)
                 }
-                if p.muse {
+                if p.blend, let m = p.message, !m.isEmpty {
+                    Text(m).font(.subheadline).foregroundColor(Theme.muted).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
+                } else if p.muse && !p.blend {
                     Text(chartDesc(p)).font(.subheadline).foregroundColor(Theme.muted).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 PlayRow(
@@ -281,50 +295,52 @@ struct PlaylistView: View {
                     onShuffle: { player.toggleShuffle() },
                     onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                     extra: AnyView(HStack(spacing: 20) {
-                        DownloadButton(key: "pl:" + p.id)
-                        if !own {
+                        if !p.blend { DownloadButton(key: "pl:" + p.id) }
+                        if !own && !p.blend {
                             Button { store.toggleSave(p) } label: {
                                 Image(systemName: store.isSaved(p.id) ? "checkmark.circle.fill" : "plus.circle")
                                     .font(.title2).foregroundColor(store.isSaved(p.id) ? Theme.accent2 : Theme.muted)
                             }
                         }
-                        ShareLink(item: MuseLink.playlist(p.id).webURL) {
-                            Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
-                        }
-                        Menu {
-                            Section {
-                                Button { social.sendItem = .playlist(p, cover: store.playlistCover(p)) } label: { Label(tr("Αποστολή σε φίλο"), systemImage: "paperplane") }
-                                if !p.muse {
-                                    Button { showCollaborators = true } label: { Label(tr("Συνεργάτες"), systemImage: "person.2") }
-                                }
-                                if editable && tracks.count > 1 {
-                                    Button { showOrder = true } label: { Label(tr("Αλλαγή σειράς"), systemImage: "arrow.up.arrow.down") }
-                                }
+                        if !p.blend {
+                            ShareLink(item: MuseLink.playlist(p.id).webURL) {
+                                Image(systemName: "square.and.arrow.up").font(.title3).foregroundColor(Theme.muted)
                             }
-                            if own {
+                            Menu {
                                 Section {
-                                    Button { newName = p.name; renaming = true } label: { Label(tr("Μετονομασία"), systemImage: "pencil") }
-                                    Button { store.setPublic(p.id, !p.isPublic) } label: {
-                                        p.isPublic ? Label(tr("Κάνε το ιδιωτικό"), systemImage: "lock") : Label(tr("Κάνε το δημόσιο"), systemImage: "globe")
+                                    Button { social.sendItem = .playlist(p, cover: store.playlistCover(p)) } label: { Label(tr("Αποστολή σε φίλο"), systemImage: "paperplane") }
+                                    if !p.muse {
+                                        Button { showCollaborators = true } label: { Label(tr("Συνεργάτες"), systemImage: "person.2") }
+                                    }
+                                    if editable && tracks.count > 1 {
+                                        Button { showOrder = true } label: { Label(tr("Αλλαγή σειράς"), systemImage: "arrow.up.arrow.down") }
                                     }
                                 }
-                                Button(role: .destructive) { confirmDelete = true } label: { Label(tr("Διαγραφή playlist"), systemImage: "trash") }
-                            } else if social.canEdit(p) {
-                                Button(role: .destructive) {
-                                    Task {
-                                        if await social.removeCollaborator(p.id, "me") { dismiss() }
+                                if own {
+                                    Section {
+                                        Button { newName = p.name; renaming = true } label: { Label(tr("Μετονομασία"), systemImage: "pencil") }
+                                        Button { store.setPublic(p.id, !p.isPublic) } label: {
+                                            p.isPublic ? Label(tr("Κάνε το ιδιωτικό"), systemImage: "lock") : Label(tr("Κάνε το δημόσιο"), systemImage: "globe")
+                                        }
                                     }
-                                } label: { Label(tr("Αποχώρηση από το playlist"), systemImage: "rectangle.portrait.and.arrow.right") }
+                                    Button(role: .destructive) { confirmDelete = true } label: { Label(tr("Διαγραφή playlist"), systemImage: "trash") }
+                                } else if social.canEdit(p) {
+                                    Button(role: .destructive) {
+                                        Task {
+                                            if await social.removeCollaborator(p.id, "me") { dismiss() }
+                                        }
+                                    } label: { Label(tr("Αποχώρηση από το playlist"), systemImage: "rectangle.portrait.and.arrow.right") }
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
                             }
-                        } label: {
-                            Image(systemName: "ellipsis").font(.title3).foregroundColor(Theme.muted)
                         }
                     })
                 )
                 if tracks.isEmpty {
                     VStack(spacing: 8) {
                         Text(tr("Αυτό το playlist είναι άδειο")).font(.headline).foregroundColor(.white)
-                        Text(tr("Πρόσθεσε τραγούδια από το μενού ⋯ κάθε τραγουδιού.")).font(.subheadline).foregroundColor(Theme.muted)
+                        Text(p.blend ? (p.message ?? tr("Χρειάζεστε περισσότερες ακροάσεις τις τελευταίες 30 μέρες για Blend.")) : tr("Πρόσθεσε τραγούδια από το μενού ⋯ κάθε τραγουδιού.")).font(.subheadline).foregroundColor(Theme.muted)
                     }
                     .padding(30)
                 }
@@ -332,7 +348,7 @@ struct PlaylistView: View {
             }
             .padding(.bottom, 24)
         }
-        .modifier(CoverColor(path: p.muse ? nil : store.playlistCover(p), color: $color))
+        .modifier(CoverColor(path: p.muse && !p.blend ? nil : store.playlistCover(p), color: $color))
         .background(Theme.bg)
         .navigationBarTitleDisplayMode(.inline)
         .playerInset()

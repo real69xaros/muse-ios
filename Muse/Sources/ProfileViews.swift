@@ -166,6 +166,16 @@ struct ProfileView: View {
                         Task { if let c = await social.openDM(p.id) { router.go(.chat(c.id)) } }
                     } label: { pill(tr("Μήνυμα"), filled: false) }
                     .buttonStyle(.pressable)
+                    if p.isFollowing && p.followsMe {
+                        Button {
+                            Task {
+                                if let pl = await social.openBlend(p.id) {
+                                    router.go(.playlist(pl.id))
+                                }
+                            }
+                        } label: { pill(tr("Blend"), filled: false) }
+                        .buttonStyle(.pressable)
+                    }
                 }
             }
         }

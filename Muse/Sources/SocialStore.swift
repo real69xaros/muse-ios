@@ -278,6 +278,18 @@ final class SocialStore: ObservableObject, PlayerJamHook {
         }
     }
 
+    /// Live Blend playlist with a mutual friend (GET /blends/:id).
+    func openBlend(_ userId: String) async -> Playlist? {
+        do {
+            let p: Playlist = try await api.sget("/blends/\(enc(userId))")
+            if let m = p.message, !m.isEmpty { store?.showToast(m) }
+            return p
+        } catch {
+            fail(error)
+            return nil
+        }
+    }
+
     func createGroup(_ name: String, _ memberIds: [String]) async -> Chat? {
         do {
             let c: Chat = try await api.ssend("POST", "/chats", ["name": name.trimmingCharacters(in: .whitespaces), "memberIds": memberIds])
@@ -713,9 +725,10 @@ final class SocialStore: ObservableObject, PlayerJamHook {
 
     /* ---------------- collaborative playlists ---------------- */
 
-    /// A playlist I can edit: my own, or one where I'm a collaborator.
+    /// A playlist I can edit: my own, or one where I'm a collaborator (not live Blends).
     func canEdit(_ p: Playlist) -> Bool {
-        (store?.isOwn(p.id) ?? false) || p.myRole == "owner" || p.myRole == "admin" || p.myRole == "editor"
+        if p.blend { return false }
+        return (store?.isOwn(p.id) ?? false) || p.myRole == "owner" || p.myRole == "admin" || p.myRole == "editor"
     }
 
     func collabPlaylist(_ id: String) -> Playlist? { collab.first { $0.id == id } }
