@@ -12,6 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The Greek text is the translation key: a reworded Greek string with no en/ru/sq entry
+      # would silently show Greek in every language. Fail early instead.
+      - name: Check translations
+        run: node scripts/check-translations.mjs
+
       # Newest installed Xcode (26+ = iOS 26 SDK: Liquid Glass tab bar, toolbars, sheets).
       - name: Select newest Xcode
         run: |
