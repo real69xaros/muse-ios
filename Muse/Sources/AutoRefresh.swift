@@ -25,8 +25,9 @@ final class AutoRefresh: ObservableObject {
     @AppStorage("ar.expires") private var storedExpiry: Double = 0
     @AppStorage("ar.last") private var lastRun: Double = 0
     @AppStorage("ar.lastError") var lastError = ""
-    @AppStorage("ar.rpPort") private var rpPort = 0
+    @AppStorage("ar.rpPort") var rpPort = 0
     @AppStorage("ar.anisette") var anisetteURL = ""
+    @AppStorage("ar.autoUpdate") var autoUpdate = true
 
     @Published var running = false
     @Published var status = ""
@@ -49,8 +50,12 @@ final class AutoRefresh: ObservableObject {
 
     /// When the installed profile stops working.
     var expiry: Date? {
-        if storedExpiry > 0 { return Date(timeIntervalSince1970: storedExpiry) }
-        return Self.embeddedExpiry
+        // after an update the new app carries a newer profile than the last refresh stored
+        let stored = storedExpiry > 0 ? Date(timeIntervalSince1970: storedExpiry) : nil
+        switch (stored, Self.embeddedExpiry) {
+        case let (s?, e?): return max(s, e)
+        case let (s, e): return s ?? e
+        }
     }
 
     var lastRefresh: Date? { lastRun > 0 ? Date(timeIntervalSince1970: lastRun) : nil }
@@ -197,6 +202,12 @@ final class AutoRefresh: ObservableObject {
         case "login":
             if error.localizedCaseInsensitiveContains("abort") { return tr("Ακυρώθηκε ο κωδικός 2FA.") }
             return tr("Η σύνδεση στο Apple ID απέτυχε. Έλεγξε email και κωδικό.") + "\n" + error
+        case "signing":
+            return tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.") + "
+" + error
+        case "sign":
+            return tr("Η υπογραφή της νέας έκδοσης απέτυχε.") + "
+" + error
         case "appid":
             return tr("Το Muse δεν βρέθηκε σε αυτό το Apple ID. Βάλε το Apple ID με το οποίο εγκαταστάθηκε.") + "\n" + error
         default:
@@ -312,7 +323,7 @@ final class AutoRefresh: ObservableObject {
 }
 
 /// C callback handed to `mr_refresh` for 2FA codes.
-private func autoRefreshCodeCallback(_ ctx: UnsafeMutableRawPointer?, _ params: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
+func autoRefreshCodeCallback(_ ctx: UnsafeMutableRawPointer?, _ params: UnsafePointer<CChar>) -> UnsafePointer<CChar>? {
     guard let ctx else { return nil }
     let me = Unmanaged<AutoRefresh>.fromOpaque(ctx).takeUnretainedValue()
     return me.askCode(String(cString: params))
@@ -335,6 +346,8 @@ struct RefreshMuseIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<String> {
         let ar = AutoRefresh.shared
         let ok = await ar.refresh(force: force, interactive: false)
+        // then a newer version, if there is one (best effort: iOS may stop a long run)
+        await ar.autoUpdateIfNeeded(interactive: false)
         let msg: String
         if ok, let d = ar.expiry {
             msg = tr("Το Muse ισχύει ως \(d.formatted(date: .abbreviated, time: .shortened))")

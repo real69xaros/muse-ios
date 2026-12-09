@@ -46,6 +46,8 @@ struct MuseApp: App {
                 .tint(Theme.accent2)
                 .task {
                     player.attach(store)
+                    let p = player
+                    AutoRefresh.isMusicPlaying = { p.isPlaying }
                     social.attach(store: store, player: player)
                     await store.boot()
                     player.libraryReady()
@@ -66,7 +68,12 @@ struct MuseApp: App {
                     await store.syncNow()
                     await social.refreshAll()
                 }
-                Task { await AutoRefresh.shared.refresh() }
+                Task {
+                    await AutoRefresh.shared.refresh()
+                    // a newer Muse on the server: sign + install it here (Settings → Auto-refresh)
+                    // never while music plays: iOS closes Muse during the install
+                    if !player.isPlaying { await AutoRefresh.shared.autoUpdateIfNeeded(interactive: true) }
+                }
             }
         }
     }

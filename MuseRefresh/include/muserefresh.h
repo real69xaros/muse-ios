@@ -12,6 +12,10 @@ typedef const char *_Nullable (*mr_code_cb)(void *_Nullable ctx, const char *_No
 // Full refresh (blocking). Returns {"ok":bool,"stage":..,"error":..,"expires":unix,...}
 char *_Nonnull mr_refresh(const char *_Nonnull config_json, mr_code_cb _Nullable cb, void *_Nullable ctx);
 
+// Signs the .ipa at "ipa_path" with "signing" (from the Muse Installer) and installs it
+// over Muse (blocking). iOS may close Muse before it returns.
+char *_Nonnull mr_update(const char *_Nonnull config_json, mr_code_cb _Nullable cb, void *_Nullable ctx);
+
 // Only checks the VPN + pairing file (blocking).
 char *_Nonnull mr_check_device(const char *_Nonnull config_json);
 

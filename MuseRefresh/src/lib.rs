@@ -58,6 +58,21 @@ struct Config {
     /// Remove older profiles of the same app ID after installing the new one.
     #[serde(default = "yes")]
     cleanup: bool,
+    /// Update only: the downloaded .ipa.
+    #[serde(default)]
+    ipa_path: Option<String>,
+    /// Update only: the certificate key from the Muse Installer (MuseSigning.plist).
+    #[serde(default)]
+    signing: Option<Signing>,
+}
+
+#[derive(Deserialize)]
+struct Signing {
+    #[serde(default)]
+    email: Option<String>,
+    machine_name: String,
+    /// PKCS#8 DER, base64.
+    private_key: String,
 }
 
 fn default_ip() -> String {
@@ -285,26 +300,72 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Keeps the userspace tunnel alive while the misagent client is used.
-type Keep = Option<Box<dyn std::any::Any + Send>>;
+/// A live connection to this iPhone's own services, over LocalDevVPN.
+enum Conn {
+    /// RPPairing tunnel (iOS 17.4+, the only way on 26.4+ / 27). The adapter must outlive
+    /// every client made from it.
+    Rp {
+        adapter: idevice::tcp::handle::AdapterHandle,
+        hs: RsdHandshake,
+    },
+    /// Classic lockdown pairing (iOS up to 26.x).
+    Lockdown(TcpProvider),
+}
 
-async fn misagent(cfg: &Config) -> Result<(MisagentClient, Keep), String> {
+impl Conn {
+    async fn misagent(&mut self) -> Result<MisagentClient, String> {
+        match self {
+            Conn::Rp { adapter, hs } => MisagentClient::connect_rsd(adapter, hs)
+                .await
+                .map_err(|e| format!("misagent: {e}")),
+            Conn::Lockdown(p) => tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                MisagentClient::connect(p),
+            )
+            .await
+            .map_err(|_| "Timed out reaching the iPhone. Is LocalDevVPN on?".to_string())?
+            .map_err(|e| format!("misagent: {e}")),
+        }
+    }
+
+    /// Uploads a signed .app to PublicStaging and installs it (installation_proxy).
+    async fn install_app(&mut self, app: &std::path::Path) -> Result<(), String> {
+        use isideload::sideload::install;
+        match self {
+            Conn::Rp { adapter, hs } => install::install_app_rsd(adapter, hs, app, |_| {})
+                .await
+                .map_err(|e| e.to_string()),
+            Conn::Lockdown(p) => install::install_app(p, app, |_| {})
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
+async fn connect(cfg: &Config) -> Result<Conn, String> {
     let ip: IpAddr = cfg.device_ip.parse().map_err(|e| format!("bad device ip: {e}"))?;
     let bytes = cfg.pairing_file.as_bytes();
     // iloader / the Muse Installer write one plist with both the RPPairing and the
-    // lockdown keys. RPPairing first (the only way on iOS 26.4+ / 27), lockdown as fallback.
+    // lockdown keys. RPPairing first, lockdown as fallback.
     let rp = RpPairingFile::from_bytes(bytes).ok();
     let lockdown = PairingFile::from_bytes(bytes).ok();
     let mut errors = Vec::new();
     if let Some(rp) = rp {
-        match rp_misagent(ip, cfg.rp_port, rp).await {
+        match rp_connect(ip, cfg.rp_port, rp).await {
             Ok(c) => return Ok(c),
             Err(e) => errors.push(e),
         }
     }
     if let Some(pf) = lockdown {
-        match lockdown_misagent(ip, pf).await {
-            Ok(c) => return Ok(c),
+        let mut c = Conn::Lockdown(TcpProvider {
+            addr: ip,
+            scope_id: None,
+            pairing_file: pf,
+            label: "Muse".into(),
+        });
+        // prove the lockdown path works before handing it out
+        match c.misagent().await {
+            Ok(_) => return Ok(c),
             Err(e) => errors.push(e),
         }
     }
@@ -314,67 +375,39 @@ async fn misagent(cfg: &Config) -> Result<(MisagentClient, Keep), String> {
     Err(errors.join(" / "))
 }
 
-/// RPPairing: tunnel through remotepairingd, then misagent over RSD.
-async fn rp_misagent(ip: IpAddr, rp_port: u16, mut rp: RpPairingFile) -> Result<(MisagentClient, Keep), String> {
-    {
-        let addr = SocketAddr::new(ip, rp_port);
-        let stream = tokio::time::timeout(
-            std::time::Duration::from_secs(8),
-            tokio::net::TcpStream::connect(addr),
-        )
-        .await
-        .map_err(|_| "Timed out reaching the iPhone. Is LocalDevVPN on?".to_string())?
-        .map_err(|e| format!("Can't reach the iPhone ({e}). Is LocalDevVPN on?"))?;
-        let mut rpc = RemotePairingClient::new(RpPairingSocket::new(stream), "Muse");
-        // an empty PIN: never start a new pairing from here, only verify the file
-        rpc.connect(&mut rp, async || String::new())
-            .await
-            .map_err(|e| format!("Pairing file rejected: {e}"))?;
-        let port = rpc
-            .create_tcp_listener()
-            .await
-            .map_err(|e| e.to_string())?;
-        let tstream = tokio::net::TcpStream::connect(SocketAddr::new(ip, port))
-            .await
-            .map_err(|e| format!("tunnel: {e}"))?;
-        let tunnel = connect_tls_psk_tunnel_native(tstream, rpc.encryption_key())
-            .await
-            .map_err(|e| format!("tunnel: {e}"))?;
-        let client_ip: IpAddr = tunnel.info.client_address.parse().map_err(|e| format!("{e}"))?;
-        let server_ip: IpAddr = tunnel.info.server_address.parse().map_err(|e| format!("{e}"))?;
-        let mtu = tunnel.info.mtu as usize;
-        let rsd_port = tunnel.info.server_rsd_port;
-        let mut adapter =
-            idevice::tcp::adapter::Adapter::new(Box::new(tunnel.into_inner()), client_ip, server_ip);
-        adapter.set_mss(mtu.min(8192) - 60);
-        let mut adapter = adapter.to_async_handle();
-        let rsd = adapter.connect(rsd_port).await.map_err(|e| format!("rsd: {e}"))?;
-        let mut hs = RsdHandshake::new(rsd).await.map_err(|e| format!("rsd: {e}"))?;
-        let client = MisagentClient::connect_rsd(&mut adapter, &mut hs)
-            .await
-            .map_err(|e| format!("misagent: {e}"))?;
-        // the adapter must outlive the client
-        return Ok((client, Some(Box::new((adapter, hs)))));
-    }
-
-}
-
-/// Classic lockdown pairing file over the VPN (iOS up to 26.x).
-async fn lockdown_misagent(ip: IpAddr, pf: PairingFile) -> Result<(MisagentClient, Keep), String> {
-    let provider = TcpProvider {
-        addr: ip,
-        scope_id: None,
-        pairing_file: pf,
-        label: "Muse".into(),
-    };
-    let client = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        MisagentClient::connect(&provider),
+/// RPPairing: tunnel through remotepairingd, then RSD.
+async fn rp_connect(ip: IpAddr, rp_port: u16, mut rp: RpPairingFile) -> Result<Conn, String> {
+    let addr = SocketAddr::new(ip, rp_port);
+    let stream = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        tokio::net::TcpStream::connect(addr),
     )
     .await
     .map_err(|_| "Timed out reaching the iPhone. Is LocalDevVPN on?".to_string())?
-    .map_err(|e| format!("misagent: {e}"))?;
-    Ok((client, None))
+    .map_err(|e| format!("Can't reach the iPhone ({e}). Is LocalDevVPN on?"))?;
+    let mut rpc = RemotePairingClient::new(RpPairingSocket::new(stream), "Muse");
+    // an empty PIN: never start a new pairing from here, only verify the file
+    rpc.connect(&mut rp, async || String::new())
+        .await
+        .map_err(|e| format!("Pairing file rejected: {e}"))?;
+    let port = rpc.create_tcp_listener().await.map_err(|e| e.to_string())?;
+    let tstream = tokio::net::TcpStream::connect(SocketAddr::new(ip, port))
+        .await
+        .map_err(|e| format!("tunnel: {e}"))?;
+    let tunnel = connect_tls_psk_tunnel_native(tstream, rpc.encryption_key())
+        .await
+        .map_err(|e| format!("tunnel: {e}"))?;
+    let client_ip: IpAddr = tunnel.info.client_address.parse().map_err(|e| format!("{e}"))?;
+    let server_ip: IpAddr = tunnel.info.server_address.parse().map_err(|e| format!("{e}"))?;
+    let mtu = tunnel.info.mtu as usize;
+    let rsd_port = tunnel.info.server_rsd_port;
+    let mut adapter =
+        idevice::tcp::adapter::Adapter::new(Box::new(tunnel.into_inner()), client_ip, server_ip);
+    adapter.set_mss(mtu.min(8192) - 60);
+    let mut adapter = adapter.to_async_handle();
+    let rsd = adapter.connect(rsd_port).await.map_err(|e| format!("rsd: {e}"))?;
+    let hs = RsdHandshake::new(rsd).await.map_err(|e| format!("rsd: {e}"))?;
+    Ok(Conn::Rp { adapter, hs })
 }
 
 async fn refresh(cfg: Config, cb: Cb) -> Outcome {
@@ -391,7 +424,11 @@ async fn refresh(cfg: Config, cb: Cb) -> Outcome {
         Err((stage, e)) => return Outcome::fail(stage, e),
     };
 
-    let (mut client, _keep) = match misagent(&cfg).await {
+    let mut conn = match connect(&cfg).await {
+        Ok(c) => c,
+        Err(e) => return Outcome::fail("device", e),
+    };
+    let mut client = match conn.misagent().await {
         Ok(c) => c,
         Err(e) => return Outcome::fail("device", e),
     };
@@ -489,11 +526,14 @@ pub unsafe extern "C" fn mr_check_device(config_json: *const c_char) -> *mut c_c
         Err(e) => return to_c(serde_json::to_string(&Outcome::fail("config", e)).unwrap()),
     };
     let out = runtime().block_on(async {
-        match misagent(&cfg).await {
-            Ok((mut c, _keep)) => match c.copy_all().await {
+        let mut conn = match connect(&cfg).await {
+            Ok(c) => c,
+            Err(e) => return Outcome::fail("device", e),
+        };
+        match conn.misagent().await {
+            Ok(mut c) => match c.copy_all().await {
                 Ok(p) => Outcome {
                     ok: true,
-                    removed: 0,
                     installed: vec![format!("{} profiles on device", p.len())],
                     ..Default::default()
                 },
@@ -503,6 +543,106 @@ pub unsafe extern "C" fn mr_check_device(config_json: *const c_char) -> *mut c_c
         }
     });
     to_c(serde_json::to_string(&out).unwrap_or_default())
+}
+
+/// Signs a new Muse .ipa on the phone (with the certificate key the Muse Installer handed
+/// over) and installs it over the running app. iOS closes Muse while it installs.
+async fn update(cfg: Config, cb: Cb) -> Outcome {
+    use base64::Engine;
+    use isideload::sideload::SideloaderBuilder;
+    use isideload::sideload::builder::{ExtensionsBehavior, ExtensionsBehaviorSelection, MaxCertsBehavior};
+    use isideload::util::callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox};
+    use isideload::util::storage::SideloadingStorage;
+
+    let Some(signing) = cfg.signing.as_ref() else {
+        return Outcome::fail("signing", "No signing key. Run the Muse Installer on the PC once more.");
+    };
+    let Some(ipa) = cfg.ipa_path.as_ref() else {
+        return Outcome::fail("config", "no ipa_path");
+    };
+    let key = match base64::engine::general_purpose::STANDARD.decode(signing.private_key.trim()) {
+        Ok(k) => k,
+        Err(e) => return Outcome::fail("signing", e),
+    };
+    // isideload keeps the key under sha256(lowercased Apple ID)/key, like on the PC
+    let email = signing.email.clone().unwrap_or_else(|| cfg.email.clone()).to_lowercase();
+    let storage = FsStorage::new(PathBuf::from(&cfg.data_dir).join("sign"));
+    let hash: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(email.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    };
+    if let Err(e) = storage.store_data(&format!("{hash}/key"), &key) {
+        return Outcome::fail("signing", e);
+    }
+
+    let mut account = match login(&cfg, cb).await {
+        Ok(a) => a,
+        Err(e) => return Outcome::fail("login", e),
+    };
+    let session = match DeveloperSession::from_account(&mut account).await {
+        Ok(s) => s,
+        Err(e) => return Outcome::fail("login", e),
+    };
+    let mut sideloader = SideloaderBuilder::<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>::new(session, email)
+        .machine_name(signing.machine_name.clone())
+        .storage(Box::new(storage))
+        .extensions_behavior(ExtensionsBehaviorSelection::Fixed(ExtensionsBehavior::ReuseMain))
+        // never revoke anything from the phone
+        .max_certs_behavior(MaxCertsBehavior::Error)
+        .build();
+    let signed = match sideloader
+        .sign_app(
+            PathBuf::from(ipa),
+            None,
+            false,
+            None::<fn(f32) -> std::future::Ready<()>>,
+            None,
+            None,
+        )
+        .await
+    {
+        Ok((path, _)) => path,
+        Err(e) => return Outcome::fail("sign", e),
+    };
+
+    let mut conn = match connect(&cfg).await {
+        Ok(c) => c,
+        Err(e) => return Outcome::fail("device", e),
+    };
+    if let Err(e) = conn.install_app(&signed).await {
+        return Outcome::fail("install", e);
+    }
+    let _ = std::fs::remove_dir_all(&signed);
+    Outcome {
+        ok: true,
+        installed: vec![cfg.bundle_id.clone()],
+        ..Default::default()
+    }
+}
+
+/// Signs and installs the .ipa at `ipa_path` (blocking). Same JSON in/out as `mr_refresh`;
+/// needs `signing` in the config. On success iOS may close Muse before this returns.
+///
+/// # Safety
+/// `config_json` must be a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mr_update(
+    config_json: *const c_char,
+    code_cb: Option<CodeCallback>,
+    ctx: *mut c_void,
+) -> *mut c_char {
+    init();
+    if config_json.is_null() {
+        return to_c(serde_json::to_string(&Outcome::fail("config", "null config")).unwrap());
+    }
+    let raw = unsafe { CStr::from_ptr(config_json) }.to_string_lossy().into_owned();
+    let cfg: Config = match serde_json::from_str(&raw) {
+        Ok(c) => c,
+        Err(e) => return to_c(serde_json::to_string(&Outcome::fail("config", e)).unwrap()),
+    };
+    let cb = Cb { f: code_cb, ctx: ctx as usize };
+    let out = runtime().block_on(update(cfg, cb));
+    to_c(serde_json::to_string(&out).unwrap_or_else(|_| "{\"ok\":false}".into()))
 }
 
 /// Frees a string returned by this library.

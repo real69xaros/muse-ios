@@ -699,6 +699,7 @@ struct IOSRelease: Decodable, Equatable {
     var url: String
     var notes: String?
     var altstore: String?
+    var sha256: String?
 }
 
 func isNewer(_ a: String, _ b: String) -> Bool {

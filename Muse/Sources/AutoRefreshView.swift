@@ -11,6 +11,9 @@ struct AutoRefreshView: View {
     @State private var checkResult: String?
     @State private var showAdvanced = false
     @AppStorage("ar.anisette") private var anisette = ""
+    @AppStorage("ar.autoUpdate") private var autoUpdate = true
+    @State private var update: IOSRelease?
+    @State private var checkingUpdate = false
 
     var body: some View {
         Form {
@@ -73,6 +76,40 @@ struct AutoRefreshView: View {
             }
 
             Section {
+                Toggle(tr("Αυτόματες ενημερώσεις"), isOn: $autoUpdate)
+                if ar.signing != nil {
+                    Label(tr("Κλειδί υπογραφής: εντάξει"), systemImage: "key.fill").foregroundColor(.green)
+                } else {
+                    Label(tr("Λείπει το κλειδί υπογραφής"), systemImage: "key").foregroundColor(.orange)
+                }
+                if let u = update {
+                    Button {
+                        Task { await ar.installUpdate(u) }
+                    } label: {
+                        Label(tr("Εγκατάσταση του Muse \(u.version)"), systemImage: "arrow.down.app.fill")
+                    }
+                    .disabled(ar.running || !ar.canUpdate)
+                } else {
+                    Button {
+                        Task {
+                            checkingUpdate = true
+                            update = await ar.availableUpdate()
+                            checkingUpdate = false
+                            if update == nil { checkResult = tr("Έχεις την τελευταία έκδοση") }
+                        }
+                    } label: {
+                        Label(checkingUpdate ? tr("Έλεγχος…") : tr("Έλεγχος για ενημέρωση"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(checkingUpdate || ar.running)
+                }
+                if ar.running, !ar.status.isEmpty { Text(ar.status).font(.footnote).foregroundColor(Theme.muted) }
+            } header: {
+                Text(tr("Ενημερώσεις"))
+            } footer: {
+                Text(tr("Οι νέες εκδόσεις υπογράφονται και εγκαθίστανται εδώ στο κινητό, όταν δεν παίζει μουσική. Το Muse κλείνει για λίγο και ανοίγει στη νέα έκδοση. Το κλειδί υπογραφής το βάζει το Muse Installer στο PC."))
+            }
+
+            Section {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(tr("Για να γίνεται τελείως μόνο του:")).font(.subheadline.weight(.semibold))
                     Text(tr("1. Συντομεύσεις → Αυτοματισμός → Νέος → Ώρα της ημέρας (π.χ. 04:00, κάθε μέρα)."))
@@ -93,6 +130,7 @@ struct AutoRefreshView: View {
             }
         }
         .navigationTitle(tr("Αυτόματη ανανέωση"))
+        .task { update = await ar.availableUpdate() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.propertyList, .xml, .data]) { res in
             if case .success(let url) = res {
                 checkResult = ar.importPairing(from: url) ? tr("Το pairing file αποθηκεύτηκε") : tr("Δεν είναι έγκυρο pairing file")
