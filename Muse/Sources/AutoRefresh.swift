@@ -203,11 +203,9 @@ final class AutoRefresh: ObservableObject {
             if error.localizedCaseInsensitiveContains("abort") { return tr("Ακυρώθηκε ο κωδικός 2FA.") }
             return tr("Η σύνδεση στο Apple ID απέτυχε. Έλεγξε email και κωδικό.") + "\n" + error
         case "signing":
-            return tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.") + "
-" + error
+            return tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.") + "\n" + error
         case "sign":
-            return tr("Η υπογραφή της νέας έκδοσης απέτυχε.") + "
-" + error
+            return tr("Η υπογραφή της νέας έκδοσης απέτυχε.") + "\n" + error
         case "appid":
             return tr("Το Muse δεν βρέθηκε σε αυτό το Apple ID. Βάλε το Apple ID με το οποίο εγκαταστάθηκε.") + "\n" + error
         default:
