@@ -13,6 +13,7 @@ extension AutoRefresh {
 
     /// email / machine_name / private_key, or nil when the installer has not provided one.
     var signing: [String: Any]? {
+        Self.adoptBundled("MuseSigning.plist", to: Self.savedSigning)
         let fm = FileManager.default
         let drop = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("MuseSigning.plist")
         if fm.fileExists(atPath: drop.path) {

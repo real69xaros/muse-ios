@@ -5,6 +5,7 @@ import Security
 import BackgroundTasks
 import UserNotifications
 import AppIntents
+import CryptoKit
 
 /// Keeps Muse signed on a free Apple ID without a PC.
 ///
@@ -98,8 +99,22 @@ final class AutoRefresh: ObservableObject {
     private static let dropNames = ["MusePairing.plist", "PairingFile_RemoteRP.plist", "pairingFile.plist",
                                     "ALTPairingFile.mobiledevicepairing", "PairingFile_Lockdown.plist"]
 
+    /// The Muse Installer puts copies inside Muse.app before signing (house_arrest, the way
+    /// into Documents, is broken on some iOS versions). Take each new one once; a later
+    /// manual import or an on-phone update (whose bundle has no copies) keeps what is saved.
+    static func adoptBundled(_ name: String, to dest: URL) {
+        guard let src = Bundle.main.url(forResource: name, withExtension: nil),
+              let data = try? Data(contentsOf: src) else { return }
+        let key = "ar.bundled." + name
+        let tag = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        guard UserDefaults.standard.string(forKey: key) != tag else { return }
+        try? data.write(to: dest, options: .completeFileProtectionUntilFirstUserAuthentication)
+        UserDefaults.standard.set(tag, forKey: key)
+    }
+
     /// The pairing file: one imported here, or one the installer put in Documents.
     var pairingFile: String? {
+        Self.adoptBundled("MusePairing.plist", to: Self.savedPairing)
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         for name in Self.dropNames {
