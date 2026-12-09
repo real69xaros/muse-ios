@@ -64,9 +64,9 @@ struct AuthView: View {
                     }
                 }
 
-                oauthButton("Google", provider: "google", icon: "g.circle.fill")
-                oauthButton("Discord", provider: "discord", icon: "gamecontroller.fill")
-                oauthButton("Prentzas ID", provider: "prentzas", icon: "person.crop.circle.badge.checkmark")
+                oauthButton("Google", provider: "google", systemImage: "g.circle.fill")
+                oauthButton("Discord", provider: "discord", systemImage: "gamecontroller.fill")
+                oauthAssetButton("Prentzas ID", provider: "prentzas", asset: "PrentzasID")
 
                 if !signup {
                     Button(tr("Ξέχασες τον κωδικό;")) { forgot() }
@@ -98,7 +98,7 @@ struct AuthView: View {
             .foregroundColor(.white)
     }
 
-    private func oauthButton(_ title: String, provider: String, icon: String) -> some View {
+    private func oauthButton(_ title: String, provider: String, systemImage: String) -> some View {
         Button {
             error = nil
             busy = true
@@ -107,12 +107,33 @@ struct AuthView: View {
                 error = msg
             }
         } label: {
-            Label(tr("Συνέχεια με \(title)"), systemImage: icon)
+            Label(tr("Συνέχεια με \(title)"), systemImage: systemImage)
                 .font(.headline)
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 50)
                 .background(Capsule().stroke(Theme.card2, lineWidth: 1.5))
+        }
+        .disabled(busy)
+    }
+
+    private func oauthAssetButton(_ title: String, provider: String, asset: String) -> some View {
+        Button {
+            error = nil
+            busy = true
+            oauth.start(provider: provider, store: store) { msg in
+                busy = false
+                error = msg
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(asset).resizable().scaledToFit().frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 4))
+                Text(tr("Συνέχεια με \(title)")).font(.headline)
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background(Capsule().stroke(Theme.card2, lineWidth: 1.5))
         }
         .disabled(busy)
     }

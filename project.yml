@@ -6,8 +6,8 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.1.24"
-    CURRENT_PROJECT_VERSION: "26"
+    MARKETING_VERSION: "1.1.25"
+    CURRENT_PROJECT_VERSION: "27"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: ""
 targets:
