@@ -29,8 +29,8 @@ struct AuthView: View {
 
                 VStack(spacing: 12) {
                     if signup {
-                        // new accounts only through Google / Discord (email sign-up is closed on the server)
-                        Text(tr("Η εγγραφή γίνεται με Google ή Discord.")).font(.subheadline).foregroundColor(Theme.muted).multilineTextAlignment(.center)
+                        // new accounts only through Google / Discord / Prentzas (email sign-up is closed on the server)
+                        Text(tr("Η εγγραφή γίνεται με Google, Discord ή Prentzas ID.")).font(.subheadline).foregroundColor(Theme.muted).multilineTextAlignment(.center)
                         field(tr("Κωδικός πρόσκλησης (αν έχεις)"), $invite)
                     } else {
                         field(tr("Email ή όνομα χρήστη"), $login, keyboard: .emailAddress)
@@ -66,6 +66,7 @@ struct AuthView: View {
 
                 oauthButton("Google", provider: "google", icon: "g.circle.fill")
                 oauthButton("Discord", provider: "discord", icon: "gamecontroller.fill")
+                oauthButton("Prentzas ID", provider: "prentzas", icon: "person.crop.circle.badge.checkmark")
 
                 if !signup {
                     Button(tr("Ξέχασες τον κωδικό;")) { forgot() }

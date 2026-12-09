@@ -642,12 +642,21 @@ final class OAuthFlow: NSObject, ASWebAuthenticationPresentationContextProviding
                     done(nil)
                     return
                 }
-                if let auth = try? await API.shared.oauthPoll(loginId) {
-                    self.session?.cancel()
-                    self.session = nil
-                    await store.signedIn(auth)
-                    done(nil)
-                    return
+                do {
+                    if let auth = try await API.shared.oauthPoll(loginId) {
+                        self.session?.cancel()
+                        self.session = nil
+                        await store.signedIn(auth)
+                        done(nil)
+                        return
+                    }
+                } catch {
+                    if !error.isNetwork {
+                        self.session?.cancel()
+                        self.session = nil
+                        done(error.localizedDescription)
+                        return
+                    }
                 }
             }
             done(tr("Η σύνδεση άργησε πολύ. Δοκίμασε ξανά."))
