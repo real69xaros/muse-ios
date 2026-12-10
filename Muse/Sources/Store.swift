@@ -606,7 +606,7 @@ final class Store: ObservableObject {
         guard let img = UIImage(data: data) else { return nil }
         let w = img.size.width, h = img.size.height
         guard w > 0, h > 0 else { return nil }
-        let scale = min(1, max / max(w, h))
+        let scale = Swift.min(1, max / Swift.max(w, h))
         let size = CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
         let fmt = UIGraphicsImageRendererFormat.default()
         fmt.scale = 1
