@@ -1009,5 +1009,8 @@
  "Το WireGuard δεν είναι ανοιχτό.": "WireGuard is not on.",
  "Χρειάζεται το tunnel «Muse» ανοιχτό στη δωρεάν εφαρμογή WireGuard. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ.": "Needs the “Muse” tunnel turned on in the free WireGuard app. The Muse Installer on the PC adds the pairing file by itself; otherwise import it here.",
  "Καθυστέρηση ήχου στο Jam": "Jam audio offset",
- "Ανέβασέ το αν αυτή η συσκευή ακούγεται πίσω (Bluetooth)": "Turn up if this device sounds late (Bluetooth)"
+ "Ανέβασέ το αν αυτή η συσκευή ακούγεται πίσω (Bluetooth)": "Turn up if this device sounds late (Bluetooth)",
+ "Δεν υπάρχει σύνδεσμος πρόσκλησης για αυτό το Jam": "There is no invite link for this Jam",
+ "Ο σύνδεσμος του Jam αντιγράφηκε": "Jam link copied",
+ "Το Jam είναι γεμάτο (20/20)": "The Jam is full (20/20)"
 }
