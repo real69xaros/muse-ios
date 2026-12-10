@@ -307,7 +307,7 @@ struct PlaylistView: View {
                     onPlay: { isPlaying(player, context: ctx, ids: ids) ? player.pause() : player.play(ids: ids, start: player.shuffle == .off ? 0 : nil, context: ctx) },
                     extra: AnyView(HStack(spacing: 20) {
                         if !p.blend { DownloadButton(key: "pl:" + p.id) }
-                        if !own && !p.blend {
+                        if p.blend || !own {
                             Button { store.toggleSave(p) } label: {
                                 Image(systemName: store.isSaved(p.id) ? "checkmark.circle.fill" : "plus.circle")
                                     .font(.title2).foregroundColor(store.isSaved(p.id) ? Theme.accent2 : Theme.muted)
