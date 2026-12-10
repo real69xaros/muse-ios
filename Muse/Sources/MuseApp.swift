@@ -19,6 +19,8 @@ struct MuseApp: App {
         _player = StateObject(wrappedValue: Player())
         // 7-day signature refresh without a PC (Settings → Auto-refresh)
         AutoRefresh.registerBackground()
+        // WireGuard loopback reflector for the tunnel "Muse" (replaces LocalDevVPN)
+        AutoRefresh.startTunnel()
         // iOS 26+: the system's Liquid Glass bars. Before that: dark, Muse-coloured bars.
         guard !Native.glass else { return }
         let nav = UINavigationBarAppearance()

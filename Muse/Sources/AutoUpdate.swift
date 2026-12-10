@@ -4,7 +4,7 @@ import CryptoKit
 
 /// Installs new Muse versions on the phone by itself: downloads the .ipa from the server,
 /// signs it here with the certificate key the Muse Installer handed over
-/// (`MuseSigning.plist`), and installs it over Muse through LocalDevVPN (`mr_update`).
+/// (`MuseSigning.plist`), and installs it over Muse through the WireGuard tunnel (`mr_update`).
 /// iOS closes Muse for a moment while the new version installs.
 extension AutoRefresh {
     // MARK: - signing identity from the Muse Installer
@@ -77,8 +77,9 @@ extension AutoRefresh {
             fail(stage: "signing", error: "no signing key from the Muse Installer", interactive: interactive)
             return false
         }
+        Self.startTunnel()
         guard await checkVPN() else {
-            fail(stage: "vpn", error: "LocalDevVPN is not connected (no tunnel to 10.7.0.1)", interactive: interactive)
+            fail(stage: "vpn", error: "VPN not connected (no WireGuard tunnel to 10.7.0.1)", interactive: interactive)
             return false
         }
         running = true

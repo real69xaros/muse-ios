@@ -71,6 +71,25 @@ struct AutoRefreshView: View {
             }
 
             Section {
+                if let url = AutoRefresh.wireGuardFile() {
+                    ShareLink(item: url) {
+                        Label(tr("Πρόσθεσε το tunnel στο WireGuard"), systemImage: "plus.circle.fill")
+                    }
+                }
+                Link(destination: AutoRefresh.wireGuardAppStore) {
+                    Label(tr("Κατέβασε το WireGuard (δωρεάν)"), systemImage: "arrow.down.app")
+                }
+            } header: {
+                Text("WireGuard")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tr("1. Κατέβασε το WireGuard από το App Store."))
+                    Text(tr("2. Πάτα «Πρόσθεσε το tunnel στο WireGuard», διάλεξε WireGuard και μετά «Allow»."))
+                    Text(tr("3. Στο WireGuard άνοιξε τον διακόπτη του «Muse». Μπορεί να μένει μόνιμα ανοιχτό: περνάει από εκεί μόνο η σύνδεση του Muse με το iPhone, όχι το internet."))
+                }
+            }
+
+            Section {
                 if let kind = ar.pairingKind {
                     Label(tr("Pairing file: \(kind)"), systemImage: "checkmark.seal.fill").foregroundColor(.green)
                 } else {
@@ -86,7 +105,7 @@ struct AutoRefreshView: View {
             } header: {
                 Text(tr("Σύνδεση"))
             } footer: {
-                Text(tr("Χρειάζεται η δωρεάν εφαρμογή LocalDevVPN (App Store) ανοιχτή. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ."))
+                Text(tr("Χρειάζεται το tunnel «Muse» ανοιχτό στη δωρεάν εφαρμογή WireGuard. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ."))
             }
 
             Section {
@@ -127,7 +146,7 @@ struct AutoRefreshView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(tr("Για να γίνεται τελείως μόνο του:")).font(.subheadline.weight(.semibold))
                     Text(tr("1. Συντομεύσεις → Αυτοματισμός → Νέος → Ώρα της ημέρας (π.χ. 04:00, κάθε μέρα)."))
-                    Text(tr("2. Ενέργειες: «Σύνδεση VPN» (LocalDevVPN) και μετά «Refresh Muse»."))
+                    Text(tr("2. Ενέργεια: «Refresh Muse». Το tunnel «Muse» στο WireGuard μπορεί να μένει μόνιμα ανοιχτό."))
                     Text(tr("3. Διάλεξε «Εκτέλεση αμέσως»."))
                 }
                 .font(.footnote)
@@ -157,7 +176,7 @@ struct AutoRefreshView: View {
 
     @ViewBuilder private var vpnRow: some View {
         if let on = ar.vpnOn {
-            Label(on ? tr("LocalDevVPN: συνδεδεμένο") : tr("LocalDevVPN: δεν είναι ανοιχτό"),
+            Label(on ? tr("WireGuard: συνδεδεμένο") : tr("WireGuard: δεν είναι ανοιχτό"),
                   systemImage: on ? "lock.shield.fill" : "exclamationmark.triangle.fill")
                 .foregroundColor(on ? .green : .orange).font(.subheadline)
         }
@@ -259,7 +278,7 @@ struct AutoRefreshPrompt: ViewModifier {
                 Button(tr("Αργότερα"), role: .cancel) {}
             } message: {
                 Text(ar.lastError.isEmpty
-                     ? tr("Άνοιξε το LocalDevVPN και πάτα «Ανανέωση τώρα», αλλιώς το Muse θα σταματήσει να ανοίγει όταν λήξει.")
+                     ? tr("Άνοιξε το tunnel «Muse» στο WireGuard και πάτα «Ανανέωση τώρα», αλλιώς το Muse θα σταματήσει να ανοίγει όταν λήξει.")
                      : ar.lastError)
             }
     }

@@ -11,7 +11,7 @@ import CryptoKit
 ///
 /// A free Apple ID gives 7-day provisioning profiles. Every few days Muse signs in to the
 /// Apple ID, downloads a fresh profile for itself and installs it on this iPhone through
-/// LocalDevVPN (a loopback VPN) with the pairing file, using the Rust library in
+/// the free WireGuard app (tunnel "Muse", reflected by MuseRefresh's `wg`) with the pairing file, using the Rust library in
 /// `MuseRefresh/`. Nothing is reinstalled, so music keeps playing while it runs.
 ///
 /// Triggers: opening the app, iOS background refresh, and the "Refresh Muse" Shortcuts
@@ -175,9 +175,10 @@ final class AutoRefresh: ObservableObject {
         guard enabled || force, ready, !running else { return false }
         if !force && !due { return true }
 
-        // Everything goes through LocalDevVPN: say so plainly instead of a connection error.
+        // Everything goes through the WireGuard tunnel: say so plainly instead of a connection error.
+        Self.startTunnel()
         guard await checkVPN() else {
-            fail(stage: "vpn", error: "LocalDevVPN is not connected (no tunnel to 10.7.0.1)", interactive: interactive)
+            fail(stage: "vpn", error: "VPN not connected (no WireGuard tunnel to 10.7.0.1)", interactive: interactive)
             return false
         }
 
@@ -271,9 +272,37 @@ final class AutoRefresh: ObservableObject {
         return fixed == e ? nil : String(fixed)
     }
 
-    // MARK: - LocalDevVPN
+    // MARK: - WireGuard loopback tunnel
 
-    /// Is LocalDevVPN connected? Its tunnel shows up as a utun interface with a 10.7.0.x
+    /// The tunnel to import into the WireGuard app (per-iPhone keys), once the reflector runs.
+    static private(set) var wireGuardConfig: String?
+
+    /// Starts MuseRefresh's WireGuard reflector on 127.0.0.1:51820 (idempotent).
+    @discardableResult
+    static func startTunnel() -> String? {
+        let cfg = ["data_dir": dataDir.path]
+        guard let data = try? JSONSerialization.data(withJSONObject: cfg),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let out = json.withCString { mr_wg_start($0) }
+        let s = String(cString: out)
+        mr_free(out)
+        let r = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:]
+        if let c = r["config"] as? String { wireGuardConfig = c }
+        return wireGuardConfig
+    }
+
+    /// "Muse.conf" for the share sheet: WireGuard imports it as a tunnel named "Muse".
+    static func wireGuardFile() -> URL? {
+        guard let c = startTunnel() else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Muse.conf")
+        try? c.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    static let wireGuardAppStore = URL(string: "https://apps.apple.com/app/wireguard/id1441195209")!
+
+
+    /// Is the tunnel up (WireGuard, or LocalDevVPN for older setups)? It shows up as a utun interface with a 10.7.0.x
     /// address; as a fallback, try the iPhone's lockdown port through the tunnel.
     func checkVPN() async -> Bool {
         let on = Self.tunnelInterfaceUp() ? true : await Self.probe(host: "10.7.0.1", port: 62078, timeout: 1.5)
@@ -333,7 +362,7 @@ final class AutoRefresh: ObservableObject {
     static func explain(stage: String, error: String) -> String {
         let e = error.lowercased()
         let closeMuse = tr("Κλείσε τελείως το Muse (σύρε το προς τα πάνω από τις πρόσφατες εφαρμογές) και άνοιξέ το ξανά.")
-        let vpnOn = tr("Άνοιξε το LocalDevVPN και πάτα Connect.")
+        let vpnOn = tr("Άνοιξε το WireGuard και ενεργοποίησε το tunnel «Muse».")
         let retry = tr("Πάτα «Ανανέωση τώρα».")
         let installer = tr("Αν συνεχίζει, τρέξε μία φορά το Muse Installer στο PC με το iPhone συνδεδεμένο.")
 
@@ -343,10 +372,12 @@ final class AutoRefresh: ObservableObject {
         }
         switch stage {
         case "vpn":
-            return guide(tr("Το LocalDevVPN δεν είναι ανοιχτό."), [vpnOn, tr("Γύρνα στο Muse και πάτα «Ανανέωση τώρα».")])
+            return guide(tr("Το WireGuard δεν είναι ανοιχτό."), [
+                tr("Αν δεν έχεις το tunnel «Muse»: Ρυθμίσεις → Αυτόματη ανανέωση → «Πρόσθεσε το tunnel στο WireGuard»."),
+                vpnOn, tr("Γύρνα στο Muse και πάτα «Ανανέωση τώρα».")])
         case "device":
-            return guide(tr("Το Muse δεν βρίσκει το iPhone μέσω του LocalDevVPN."), [
-                tr("Στο LocalDevVPN πάτα Disconnect και μετά Connect."), closeMuse, retry,
+            return guide(tr("Το Muse δεν βρίσκει το iPhone μέσω του WireGuard."), [
+                tr("Στο WireGuard κλείσε και ξανάνοιξε το tunnel «Muse»."), closeMuse, retry,
                 tr("Αν πάλι δεν το βρίσκει, τρέξε μία φορά το Muse Installer στο PC (μετά από ενημέρωση iOS μπορεί να χρειάζεται νέο pairing file).")])
         case "login":
             if e.contains("abort") {
@@ -364,7 +395,7 @@ final class AutoRefresh: ObservableObject {
                     tr("Διόρθωσέ το στο πεδίο Apple ID και πάτα «Ανανέωση τώρα».")])
             }
             return guide(tr("Η Apple δεν δέχτηκε τη σύνδεση."), [
-                tr("Βεβαιώσου ότι το LocalDevVPN είναι ανοιχτό (Connected)."),
+                tr("Βεβαιώσου ότι το tunnel «Muse» στο WireGuard είναι ανοιχτό."),
                 closeMuse + " " + tr("Συχνά αυτό αρκεί."),
                 retry,
                 tr("Γράψε ξανά τον κωδικό του Apple ID με το χέρι (το ίδιο Apple ID με το Muse Installer)."),
@@ -378,7 +409,7 @@ final class AutoRefresh: ObservableObject {
         case "download":
             return guide(tr("Η λήψη της νέας έκδοσης απέτυχε."), [tr("Έλεγξε ότι έχεις internet (Wi-Fi ή δεδομένα)."), retry])
         default:
-            return guide(tr("Κάτι πήγε στραβά."), [tr("Βεβαιώσου ότι το LocalDevVPN είναι ανοιχτό (Connected)."), closeMuse, retry])
+            return guide(tr("Κάτι πήγε στραβά."), [tr("Βεβαιώσου ότι το tunnel «Muse» στο WireGuard είναι ανοιχτό."), closeMuse, retry])
         }
     }
 
@@ -484,7 +515,7 @@ final class AutoRefresh: ObservableObject {
             guard at > Date() else { continue }
             let c = UNMutableNotificationContent()
             c.title = title
-            c.body = tr("Άνοιξε το LocalDevVPN και μετά το Muse για να ανανεωθεί.")
+            c.body = tr("Άνοιξε το WireGuard και μετά το Muse για να ανανεωθεί.")
             let trig = UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSinceNow, repeats: false)
             center.add(UNNotificationRequest(identifier: id, content: c, trigger: trig))
         }
@@ -512,7 +543,7 @@ func autoRefreshCodeCallback(_ ctx: UnsafeMutableRawPointer?, _ params: UnsafePo
 @available(iOS 16.0, *)
 struct RefreshMuseIntent: AppIntent {
     static var title: LocalizedStringResource = "Refresh Muse"
-    static var description = IntentDescription("Renews Muse's 7-day signature on this iPhone (LocalDevVPN must be on).")
+    static var description = IntentDescription("Renews Muse's 7-day signature on this iPhone (the WireGuard tunnel "Muse" must be on).")
     static var openAppWhenRun = false
 
     @Parameter(title: "Even if not due", default: false)

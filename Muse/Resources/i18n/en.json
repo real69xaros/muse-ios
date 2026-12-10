@@ -966,5 +966,22 @@
  "Top 10 αυτόν τον μήνα": "Top 10 this month",
  "Top 10 της ομάδας αυτόν τον μήνα": "Group top 10 this month",
  "Top 50 Ελλάδα": "Top 50 Greece",
- "Top 50 Παγκόσμια": "Top 50 Global"
+ "Top 50 Παγκόσμια": "Top 50 Global",
+ "1. Κατέβασε το WireGuard από το App Store.": "1. Download WireGuard from the App Store.",
+ "2. Ενέργεια: «Refresh Muse». Το tunnel «Muse» στο WireGuard μπορεί να μένει μόνιμα ανοιχτό.": "2. Action: “Refresh Muse”. The “Muse” tunnel in WireGuard can stay on all the time.",
+ "2. Πάτα «Πρόσθεσε το tunnel στο WireGuard», διάλεξε WireGuard και μετά «Allow».": "2. Tap “Add the tunnel to WireGuard”, choose WireGuard, then “Allow”.",
+ "3. Στο WireGuard άνοιξε τον διακόπτη του «Muse». Μπορεί να μένει μόνιμα ανοιχτό: περνάει από εκεί μόνο η σύνδεση του Muse με το iPhone, όχι το internet.": "3. In WireGuard turn on the “Muse” switch. It can stay on all the time: only Muse's connection to the iPhone goes through it, not your internet.",
+ "WireGuard: δεν είναι ανοιχτό": "WireGuard: not connected",
+ "WireGuard: συνδεδεμένο": "WireGuard: connected",
+ "Άνοιξε το WireGuard και ενεργοποίησε το tunnel «Muse».": "Open WireGuard and turn on the “Muse” tunnel.",
+ "Άνοιξε το WireGuard και μετά το Muse για να ανανεωθεί.": "Open WireGuard, then Muse, so it can renew.",
+ "Άνοιξε το tunnel «Muse» στο WireGuard και πάτα «Ανανέωση τώρα», αλλιώς το Muse θα σταματήσει να ανοίγει όταν λήξει.": "Turn on the “Muse” tunnel in WireGuard and tap “Refresh now”, otherwise Muse will stop opening when it expires.",
+ "Αν δεν έχεις το tunnel «Muse»: Ρυθμίσεις → Αυτόματη ανανέωση → «Πρόσθεσε το tunnel στο WireGuard».": "If you don't have the “Muse” tunnel yet: Settings → Auto-refresh → “Add the tunnel to WireGuard”.",
+ "Βεβαιώσου ότι το tunnel «Muse» στο WireGuard είναι ανοιχτό.": "Make sure the “Muse” tunnel in WireGuard is on.",
+ "Κατέβασε το WireGuard (δωρεάν)": "Get WireGuard (free)",
+ "Πρόσθεσε το tunnel στο WireGuard": "Add the tunnel to WireGuard",
+ "Στο WireGuard κλείσε και ξανάνοιξε το tunnel «Muse».": "In WireGuard turn the “Muse” tunnel off and on again.",
+ "Το Muse δεν βρίσκει το iPhone μέσω του WireGuard.": "Muse can't reach the iPhone through WireGuard.",
+ "Το WireGuard δεν είναι ανοιχτό.": "WireGuard is not on.",
+ "Χρειάζεται το tunnel «Muse» ανοιχτό στη δωρεάν εφαρμογή WireGuard. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ.": "Needs the “Muse” tunnel turned on in the free WireGuard app. The Muse Installer on the PC adds the pairing file by itself; otherwise import it here."
 }

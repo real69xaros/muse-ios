@@ -19,6 +19,10 @@ char *_Nonnull mr_update(const char *_Nonnull config_json, mr_code_cb _Nullable 
 // Only checks the VPN + pairing file (blocking).
 char *_Nonnull mr_check_device(const char *_Nonnull config_json);
 
+// Starts the WireGuard loopback reflector (once) and returns
+// {"ok":true,"config":"<tunnel for the WireGuard app>","running":bool}. In: {"data_dir":"..."}.
+char *_Nonnull mr_wg_start(const char *_Nonnull config_json);
+
 void mr_free(char *_Nullable s);
 
 #ifdef __cplusplus

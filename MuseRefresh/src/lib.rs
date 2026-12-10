@@ -5,12 +5,15 @@
 //!   1. sign in to the Apple ID (anisette state is kept, so 2FA is rare),
 //!   2. download a fresh team provisioning profile for Muse's app ID,
 //!   3. install it on this same iPhone through `misagent`, reached over the
-//!      loopback VPN (LocalDevVPN) with the device's pairing file.
+//!      loopback VPN (the free WireGuard app + our reflector in `wg`, or LocalDevVPN)
+//!      with the device's pairing file.
 //! Nothing is re-signed or reinstalled, so Muse keeps running while it refreshes.
 //!
 //! Exposed to Swift as a tiny C API (see `include/muserefresh.h`): every call
 //! takes and returns JSON strings; strings returned by us are freed with
 //! `mr_free`.
+
+pub mod wg;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::{IpAddr, SocketAddr};
@@ -539,6 +542,27 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 
 fn to_c(s: String) -> *mut c_char {
     CString::new(s).unwrap_or_default().into_raw()
+}
+
+/// Starts the WireGuard loopback reflector (idempotent) and returns
+/// {"ok":true,"config":"<WireGuard tunnel to import>","running":bool}.
+/// `config_json` needs only {"data_dir": "..."}.
+///
+/// # Safety
+/// `config_json` must be a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mr_wg_start(config_json: *const c_char) -> *mut c_char {
+    let raw = if config_json.is_null() { String::new() } else { unsafe { CStr::from_ptr(config_json) }.to_string_lossy().into_owned() };
+    let dir = serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| v.get("data_dir").and_then(|d| d.as_str()).map(PathBuf::from));
+    let Some(dir) = dir else {
+        return to_c(serde_json::json!({"ok": false, "error": "data_dir missing"}).to_string());
+    };
+    match wg::start(&dir) {
+        Ok(conf) => to_c(serde_json::json!({"ok": true, "config": conf, "running": wg::running()}).to_string()),
+        Err(e) => to_c(serde_json::json!({"ok": false, "error": e}).to_string()),
+    }
 }
 
 /// Runs a full refresh. Blocking: call it from a background thread.
