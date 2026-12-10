@@ -52,6 +52,14 @@ struct AutoRefreshView: View {
                 TextField(tr("Apple ID (email)"), text: $email)
                     .textContentType(.username).keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                if let fix = AutoRefresh.emailTypo(email) {
+                    Button {
+                        email = fix
+                    } label: {
+                        Label(tr("Μήπως εννοείς \(fix); Πάτα για διόρθωση."), systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundColor(.orange)
+                    }
+                }
                 SecureField(tr("Κωδικός Apple ID"), text: $password)
                     .textContentType(.password)
                     .onSubmit { ar.password = password }

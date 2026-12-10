@@ -244,6 +244,33 @@ final class AutoRefresh: ObservableObject {
         if !interactive { notify(tr("Το Muse δεν ανανεώθηκε"), lastError) }
     }
 
+    /// A likely typo in the Apple ID email ("gmail.con", "gmial.com", ...): the corrected address, or nil.
+    var emailTypo: String? { Self.emailTypo(email) }
+
+    static func emailTypo(_ raw: String) -> String? {
+        let e = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let at = e.lastIndex(of: "@"), at != e.startIndex else { return nil }
+        let user = e[..<at]
+        var domain = String(e[e.index(after: at)...])
+        let fixes: [(String, String)] = [
+            ("gmial.", "gmail."), ("gmai.", "gmail."), ("gamil.", "gmail."), ("gmaill.", "gmail."), ("gnail.", "gmail."),
+            ("hotmial.", "hotmail."), ("hotmai.", "hotmail."), ("outlok.", "outlook."), ("iclod.", "icloud."), ("icoud.", "icloud."),
+            ("yahooo.", "yahoo."), ("yaho.", "yahoo."),
+        ]
+        for (bad, good) in fixes where domain.hasPrefix(bad) { domain = good + domain.dropFirst(bad.count) }
+        for (bad, good) in [(".con", ".com"), (".cmo", ".com"), (".comm", ".com"), (".om", ".com"), (".co", ".com")]
+        where domain.hasSuffix(bad) {
+            let base = domain.dropLast(bad.count)
+            // ".co" is real for most domains; only the big mail providers are always ".com"
+            if bad == ".co" && !["gmail", "hotmail", "outlook", "icloud", "yahoo"].contains(String(base)) { continue }
+            domain = String(base) + good
+            break
+        }
+        if !domain.contains(".") { return nil }
+        let fixed = user + "@" + domain
+        return fixed == e ? nil : String(fixed)
+    }
+
     // MARK: - LocalDevVPN
 
     /// Is LocalDevVPN connected? Its tunnel shows up as a utun interface with a 10.7.0.x
@@ -325,11 +352,16 @@ final class AutoRefresh: ObservableObject {
             if e.contains("abort") {
                 return guide(tr("Ακυρώθηκε ο κωδικός 2FA."), [tr("Πάτα «Ανανέωση τώρα» και βάλε τον 6ψήφιο κωδικό που έρχεται στις συσκευές σου.")])
             }
-            if e.contains("locked") || e.contains("-20209") {
+            if e.contains("has been locked") || e.contains("account is locked") || e.contains("locked for security") {
                 return guide(tr("Το Apple ID είναι κλειδωμένο."), [tr("Ξεκλείδωσέ το στο appleid.apple.com."), retry])
             }
             if e.contains("timed out") || e.contains("network") || e.contains("dns") || e.contains("offline") || e.contains("connect error") {
                 return guide(tr("Δεν υπάρχει σύνδεση με την Apple."), [tr("Έλεγξε ότι έχεις internet (Wi-Fi ή δεδομένα)."), tr("Ξαναδοκίμασε σε λίγα λεπτά.")])
+            }
+            if let fix = AutoRefresh.shared.emailTypo {
+                return guide(tr("Η Apple δεν δέχτηκε τη σύνδεση."), [
+                    tr("Το Apple ID μάλλον έχει τυπογραφικό λάθος. Μήπως εννοείς \(fix);"),
+                    tr("Διόρθωσέ το στο πεδίο Apple ID και πάτα «Ανανέωση τώρα».")])
             }
             return guide(tr("Η Apple δεν δέχτηκε τη σύνδεση."), [
                 tr("Βεβαιώσου ότι το LocalDevVPN είναι ανοιχτό (Connected)."),

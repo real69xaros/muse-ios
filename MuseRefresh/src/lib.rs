@@ -219,7 +219,9 @@ fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String>
 /// Wrong password, cancelled 2FA and the like: another anisette server won't help.
 fn is_account_error(e: &str) -> bool {
     let l = e.to_lowercase();
-    ["abort", "-20101", "locked", "-22406"].iter().any(|k| l.contains(k))
+    ["abort", "-20101", "-22406", "has been locked", "account is locked", "locked for security"]
+        .iter()
+        .any(|k| l.contains(k))
 }
 
 /// "x•••p@gmail.com": enough to see which Apple ID was used, without showing it all.
