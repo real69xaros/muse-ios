@@ -17,7 +17,8 @@ Native εφαρμογή (SwiftUI) για iOS 16 και νεότερα: iPhone 8 
 
 - **Λήψεις για offline ακρόαση** (albums, playlists, Αγαπημένα, μεμονωμένα τραγούδια) με τους ίδιους κανόνες με PC / Android.
 - **Θέματα** (τα ίδια 12 με PC / Android, συγχρονίζονται με τον λογαριασμό), γλώσσα, ρυθμίσεις λήψεων και βιβλιοθήκης.
-- **Ενημερώσεις**: η εφαρμογή ελέγχει το `ios.json` στον server και δείχνει «Νέα έκδοση». Με την πηγή AltStore (`https://api.usemuse.space/app/download/altstore.json`) οι νέες εκδόσεις εγκαθίστανται μόνες τους.
+- **Αυτόματη ανανέωση και ενημερώσεις χωρίς PC** (Ρυθμίσεις → Αυτόματη ανανέωση): μέσω του LocalDevVPN το Muse ξαναϋπογράφει τον εαυτό του πριν λήξουν οι 7 ημέρες και βάζει μόνο του τις νέες εκδόσεις από το `ios.json` (κώδικας στο `MuseRefresh/`, Rust + isideload). Ελέγχει πρώτα ότι το LocalDevVPN είναι ανοιχτό, ειδοποιεί 2 μέρες και 1 μέρα πριν τη λήξη, και σε κάθε σφάλμα δείχνει βήματα και κουμπί υποστήριξης στο Discord.
+- Με SideStore / AltStore (πηγή `https://api.usemuse.space/app/download/altstore.json`) συνεχίζει να ανανεώνεται από εκεί.
 
 Δεν έχει ακόμα: widgets (αφαιρέθηκαν στην 1.1.1 γιατί εμπόδιζαν την εγκατάσταση με Sideloadly), equalizer, CarPlay.
 
@@ -28,6 +29,8 @@ Native εφαρμογή (SwiftUI) για iOS 16 και νεότερα: iPhone 8 
 3. Ανέβασε τα τέσσερα αρχεία στο `data/updates/` του server.
 
 ## Build
+
+Το Discord Social SDK δεν είναι σε αυτό το (public) repo: το CI το παίρνει από το private `real69xaros/muse-ios-sdk` με deploy key (secret `MUSE_SDK_DEPLOY_KEY`) και το βάζει στο `Frameworks/`. Για τοπικό build βάλε εσύ το `discord_partner_sdk.xcframework` στο `Frameworks/`. Το CI ελέγχει επίσης ότι κάθε `tr("…")` έχει μετάφραση (`scripts/check-translations.mjs`).
 
 Το .ipa φτιάχνεται από το GitHub Actions σε Mac (`.github/workflows/ios.yml`): σε κάθε push στο `main` ή χειροκίνητα από το Actions → "Build iOS app" → Run workflow. Το αρχείο βγαίνει στο τέλος του run, στο **Artifacts → Muse-ipa**.
 
@@ -43,6 +46,8 @@ open Muse.xcodeproj
 
 Το .ipa βγαίνει **χωρίς υπογραφή**. Η Apple επιτρέπει εγκατάσταση μόνο υπογεγραμμένων εφαρμογών, οπότε:
 
-**Δωρεάν (μόνο για τις δικές σου συσκευές):** [Sideloadly](https://sideloadly.io) ή [AltStore](https://altstore.io) στο PC. Συνδέεις το iPhone με καλώδιο, διαλέγεις το `Muse.ipa`, βάζεις ένα Apple ID και το πρόγραμμα το υπογράφει και το εγκαθιστά. Στο iPhone: Ρυθμίσεις → Γενικά → VPN και διαχείριση συσκευής → εμπιστεύσου τον developer. Με δωρεάν Apple ID η εφαρμογή θέλει ξανά υπογραφή κάθε 7 ημέρες (το AltStore το κάνει μόνο του). Από iOS 16 και μετά πρέπει να ανοίξεις και το **Developer Mode** (Ρυθμίσεις → Απόρρητο και ασφάλεια).
+**Ο εύκολος τρόπος:** το **Muse Installer** για Windows (οδηγός: [usemuse.space/iphone](https://usemuse.space/iphone)). Με καλώδιο μία φορά υπογράφει και βάζει το Muse, μαζί με το pairing file και το κλειδί υπογραφής, ώστε μετά το Muse να ανανεώνεται και να ενημερώνεται μόνο του από το κινητό. Στο iPhone: εμπιστεύσου τον developer (Ρυθμίσεις → Γενικά → VPN και διαχείριση συσκευής) και άνοιξε το **Developer Mode**.
+
+**Εναλλακτικά:** SideStore / AltStore / Sideloadly με το `Muse.ipa`.
 
 **Με Apple Developer ($99 τον χρόνο):** TestFlight για έως 10.000 άτομα και αργότερα App Store. Χρειάζεται υπογραφή στο workflow (πιστοποιητικό + provisioning profile ως GitHub secrets).
