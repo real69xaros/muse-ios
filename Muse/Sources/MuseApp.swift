@@ -70,6 +70,8 @@ struct MuseApp: App {
                 }
                 Task {
                     await AutoRefresh.shared.refresh()
+                    // still close to expiry (e.g. VPN was off): tell the user now, not when it stops opening
+                    AutoRefresh.shared.checkExpiryWarning()
                     // a newer Muse on the server: sign + install it here (Settings → Auto-refresh)
                     // never while music plays: iOS closes Muse during the install
                     if !player.isPlaying { await AutoRefresh.shared.autoUpdateIfNeeded(interactive: true) }

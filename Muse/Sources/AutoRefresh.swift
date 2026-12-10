@@ -28,6 +28,13 @@ final class AutoRefresh: ObservableObject {
     @AppStorage("ar.expires") private var storedExpiry: Double = 0
     @AppStorage("ar.last") private var lastRun: Double = 0
     @AppStorage("ar.lastError") var lastError = ""
+    /// The technical error behind lastError (for "Details" and support).
+    @AppStorage("ar.lastDetail") var lastDetail = ""
+    /// On app open: Muse expires soon and could not renew itself.
+    @Published var expiryWarning = false
+    @Published var vpnOn: Bool?
+
+    static let supportURL = URL(string: "https://discord.gg/XwqKTxD5bQ")!
     @AppStorage("ar.rpPort") var rpPort = 0
     @AppStorage("ar.anisette") var anisetteURL = ""
     @AppStorage("ar.autoUpdate") var autoUpdate = true
@@ -65,8 +72,9 @@ final class AutoRefresh: ObservableObject {
 
     var daysLeft: Double? { expiry.map { $0.timeIntervalSinceNow / 86400 } }
 
-    /// Muse needs a refresh when it has 3 days or less left.
-    var due: Bool { (daysLeft ?? 0) <= 3 }
+    /// Muse renews when it has 4 days or less left: a day of margin before the 3-day mark,
+    /// so a missed night (VPN off, no internet) still leaves time.
+    var due: Bool { (daysLeft ?? 0) <= 4 }
 
     var password: String {
         get { SecretStore.read("ar.password") ?? "" }
@@ -167,6 +175,12 @@ final class AutoRefresh: ObservableObject {
         guard enabled || force, ready, !running else { return false }
         if !force && !due { return true }
 
+        // Everything goes through LocalDevVPN: say so plainly instead of a connection error.
+        guard await checkVPN() else {
+            fail(stage: "vpn", error: "LocalDevVPN is not connected (no tunnel to 10.7.0.1)", interactive: interactive)
+            return false
+        }
+
         // Like SideStore: re-sign the whole app with a fresh profile and reinstall it (the
         // newest version on the server). Not while music plays: reinstalling closes Muse,
         // so then only the profiles are renewed, which needs no restart.
@@ -210,38 +224,136 @@ final class AutoRefresh: ObservableObject {
             if let e = result["expires"] as? Double { storedExpiry = e }
             else if let e = result["expires"] as? Int { storedExpiry = Double(e) }
             lastError = ""
+            lastDetail = ""
+            expiryWarning = false
             status = tr("Έτοιμο")
             scheduleReminder()
             Self.scheduleBackground()
             return true
         }
-        let stage = result["stage"] as? String ?? ""
-        let err = result["error"] as? String ?? tr("Άγνωστο σφάλμα")
-        lastError = Self.explain(stage: stage, error: err)
-        status = lastError
-        if !interactive { notify(tr("Το Muse δεν ανανεώθηκε"), lastError) }
+        fail(stage: result["stage"] as? String ?? "", error: result["error"] as? String ?? "unknown error", interactive: interactive)
         return false
     }
 
-    static func explain(stage: String, error: String) -> String {
-        switch stage {
-        case "device":
-            return tr("Δεν βρέθηκε το iPhone. Άνοιξε το LocalDevVPN και ξαναδοκίμασε.") + "\n" + error
-        case "login":
-            if error.localizedCaseInsensitiveContains("abort") { return tr("Ακυρώθηκε ο κωδικός 2FA.") }
-            if error.contains("-20970") {
-                return tr("Η Apple δεν δέχτηκε τη σύνδεση. Τρέξε μία φορά ξανά το Muse Installer στο PC με το ίδιο Apple ID, ώστε το Muse να συνδέεται όπως το iloader.") + "\n" + error
+    /// Records a failed refresh/update: a guided message for the user, the raw error for support.
+    func fail(stage: String, error: String, interactive: Bool) {
+        lastStage = stage
+        lastError = Self.explain(stage: stage, error: error)
+        lastDetail = error
+        status = lastError
+        if !interactive { notify(tr("Το Muse δεν ανανεώθηκε"), lastError) }
+    }
+
+    // MARK: - LocalDevVPN
+
+    /// Is LocalDevVPN connected? Its tunnel shows up as a utun interface with a 10.7.0.x
+    /// address; as a fallback, try the iPhone's lockdown port through the tunnel.
+    func checkVPN() async -> Bool {
+        let on = Self.tunnelInterfaceUp() ? true : await Self.probe(host: "10.7.0.1", port: 62078, timeout: 1.5)
+        vpnOn = on
+        return on
+    }
+
+    nonisolated static func tunnelInterfaceUp() -> Bool {
+        var addrs: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&addrs) == 0, let first = addrs else { return false }
+        defer { freeifaddrs(addrs) }
+        var cur: UnsafeMutablePointer<ifaddrs>? = first
+        while let ifa = cur {
+            defer { cur = ifa.pointee.ifa_next }
+            let name = String(cString: ifa.pointee.ifa_name)
+            guard name.hasPrefix("utun"), let sa = ifa.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0,
+               String(cString: host).hasPrefix("10.7.0.") {
+                return true
             }
-            return tr("Η σύνδεση στο Apple ID απέτυχε. Έλεγξε email και κωδικό.") + "\n" + error
-        case "signing":
-            return tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.") + "\n" + error
-        case "sign":
-            return tr("Η υπογραφή της νέας έκδοσης απέτυχε.") + "\n" + error
-        case "appid":
-            return tr("Το Muse δεν βρέθηκε σε αυτό το Apple ID. Βάλε το Apple ID με το οποίο εγκαταστάθηκε.") + "\n" + error
-        default:
-            return error
         }
+        return false
+    }
+
+    static func probe(host: String, port: UInt16, timeout: Double) async -> Bool {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            var done = false
+            let finish: (Bool) -> Void = { ok in
+                DispatchQueue.main.async {
+                    guard !done else { return }
+                    done = true
+                    conn.cancel()
+                    cont.resume(returning: ok)
+                }
+            }
+            conn.stateUpdateHandler = { st in
+                switch st {
+                case .ready: finish(true)
+                case .failed, .cancelled: finish(false)
+                default: break
+                }
+            }
+            conn.start(queue: .global())
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(false) }
+        }
+    }
+
+    /// After app open: warn when Muse expires within 2 days and is not renewed yet.
+    func checkExpiryWarning() {
+        guard enabled, !running, let d = daysLeft, d <= 2 else { return }
+        expiryWarning = true
+    }
+
+    /// "What happened" + numbered steps the user can try. The raw error goes to lastDetail.
+    static func explain(stage: String, error: String) -> String {
+        let e = error.lowercased()
+        let closeMuse = tr("Κλείσε τελείως το Muse (σύρε το προς τα πάνω από τις πρόσφατες εφαρμογές) και άνοιξέ το ξανά.")
+        let vpnOn = tr("Άνοιξε το LocalDevVPN και πάτα Connect.")
+        let retry = tr("Πάτα «Ανανέωση τώρα».")
+        let installer = tr("Αν συνεχίζει, τρέξε μία φορά το Muse Installer στο PC με το iPhone συνδεδεμένο.")
+
+        if e.contains("certificate") && (e.contains("max") || e.contains("too many") || e.contains("limit")) {
+            return guide(tr("Το Apple ID σου έχει ήδη πολλά πιστοποιητικά."), [
+                tr("Στο Muse Installer στο PC: Πιστοποιητικά → διέγραψε ένα παλιό που δεν χρησιμοποιείς."), retry])
+        }
+        switch stage {
+        case "vpn":
+            return guide(tr("Το LocalDevVPN δεν είναι ανοιχτό."), [vpnOn, tr("Γύρνα στο Muse και πάτα «Ανανέωση τώρα».")])
+        case "device":
+            return guide(tr("Το Muse δεν βρίσκει το iPhone μέσω του LocalDevVPN."), [
+                tr("Στο LocalDevVPN πάτα Disconnect και μετά Connect."), closeMuse, retry,
+                tr("Αν πάλι δεν το βρίσκει, τρέξε μία φορά το Muse Installer στο PC (μετά από ενημέρωση iOS μπορεί να χρειάζεται νέο pairing file).")])
+        case "login":
+            if e.contains("abort") {
+                return guide(tr("Ακυρώθηκε ο κωδικός 2FA."), [tr("Πάτα «Ανανέωση τώρα» και βάλε τον 6ψήφιο κωδικό που έρχεται στις συσκευές σου.")])
+            }
+            if e.contains("locked") || e.contains("-20209") {
+                return guide(tr("Το Apple ID είναι κλειδωμένο."), [tr("Ξεκλείδωσέ το στο appleid.apple.com."), retry])
+            }
+            if e.contains("timed out") || e.contains("network") || e.contains("dns") || e.contains("offline") || e.contains("connect error") {
+                return guide(tr("Δεν υπάρχει σύνδεση με την Apple."), [tr("Έλεγξε ότι έχεις internet (Wi-Fi ή δεδομένα)."), tr("Ξαναδοκίμασε σε λίγα λεπτά.")])
+            }
+            return guide(tr("Η Apple δεν δέχτηκε τη σύνδεση."), [
+                tr("Βεβαιώσου ότι το LocalDevVPN είναι ανοιχτό (Connected)."),
+                closeMuse + " " + tr("Συχνά αυτό αρκεί."),
+                retry,
+                tr("Γράψε ξανά τον κωδικό του Apple ID με το χέρι (το ίδιο Apple ID με το Muse Installer)."),
+                installer])
+        case "signing":
+            return guide(tr("Λείπει το κλειδί υπογραφής."), [tr("Τρέξε μία φορά το Muse Installer στο PC με το iPhone συνδεδεμένο.")])
+        case "sign":
+            return guide(tr("Η υπογραφή της νέας έκδοσης απέτυχε."), [closeMuse, retry, installer])
+        case "appid":
+            return guide(tr("Το Muse δεν βρέθηκε σε αυτό το Apple ID."), [tr("Βάλε το Apple ID με το οποίο εγκατέστησες το Muse (το ίδιο με το Muse Installer).")])
+        case "download":
+            return guide(tr("Η λήψη της νέας έκδοσης απέτυχε."), [tr("Έλεγξε ότι έχεις internet (Wi-Fi ή δεδομένα)."), retry])
+        default:
+            return guide(tr("Κάτι πήγε στραβά."), [tr("Βεβαιώσου ότι το LocalDevVPN είναι ανοιχτό (Connected)."), closeMuse, retry])
+        }
+    }
+
+    private static func guide(_ title: String, _ steps: [String]) -> String {
+        ([title] + steps.enumerated().map { "\($0.offset + 1). \($0.element)" }
+            + [tr("Αν δεν λυθεί, πάτα «Υποστήριξη στο Discord» και στείλε μας τις λεπτομέρειες.")])
+            .joined(separator: "\n")
     }
 
     /// Like SideStore: remotepairingd's port on the loopback interface, via Bonjour.
@@ -328,19 +440,22 @@ final class AutoRefresh: ObservableObject {
         try? BGTaskScheduler.shared.submit(req)
     }
 
-    /// One day before expiry: a reminder in case nothing else refreshed Muse.
+    /// Two days and one day before expiry: reminders in case nothing else refreshed Muse
+    /// (a successful refresh moves them forward).
     func scheduleReminder() {
         guard enabled, let exp = expiry else { return }
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        center.removePendingNotificationRequests(withIdentifiers: ["ar.reminder"])
-        let at = exp.addingTimeInterval(-86400)
-        guard at > Date() else { return }
-        let c = UNMutableNotificationContent()
-        c.title = tr("Το Muse λήγει αύριο")
-        c.body = tr("Άνοιξε το LocalDevVPN και μετά το Muse για να ανανεωθεί.")
-        let trig = UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSinceNow, repeats: false)
-        center.add(UNNotificationRequest(identifier: "ar.reminder", content: c, trigger: trig))
+        center.removePendingNotificationRequests(withIdentifiers: ["ar.reminder", "ar.reminder2"])
+        for (id, days, title) in [("ar.reminder2", 2.0, tr("Το Muse λήγει σε 2 μέρες")), ("ar.reminder", 1.0, tr("Το Muse λήγει αύριο"))] {
+            let at = exp.addingTimeInterval(-days * 86400)
+            guard at > Date() else { continue }
+            let c = UNMutableNotificationContent()
+            c.title = title
+            c.body = tr("Άνοιξε το LocalDevVPN και μετά το Muse για να ανανεωθεί.")
+            let trig = UNTimeIntervalNotificationTrigger(timeInterval: at.timeIntervalSinceNow, repeats: false)
+            center.add(UNNotificationRequest(identifier: id, content: c, trigger: trig))
+        }
     }
 
     private func notify(_ title: String, _ body: String) {

@@ -22,8 +22,9 @@ struct AutoRefreshView: View {
                 if let last = ar.lastRefresh {
                     LabeledContent(tr("Τελευταία ανανέωση"), value: last.formatted(date: .abbreviated, time: .shortened))
                 }
+                vpnRow
                 if !ar.lastError.isEmpty {
-                    Text(ar.lastError).font(.footnote).foregroundColor(.red)
+                    errorBlock
                 }
                 Button {
                     Task { await ar.refresh(force: true) }
@@ -135,12 +136,46 @@ struct AutoRefreshView: View {
             }
         }
         .navigationTitle(tr("Αυτόματη ανανέωση"))
-        .task { update = await ar.availableUpdate() }
+        .task {
+            _ = await ar.checkVPN()
+            update = await ar.availableUpdate()
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.propertyList, .xml, .data]) { res in
             if case .success(let url) = res {
                 checkResult = ar.importPairing(from: url) ? tr("Το pairing file αποθηκεύτηκε") : tr("Δεν είναι έγκυρο pairing file")
             }
         }
+    }
+
+    @ViewBuilder private var vpnRow: some View {
+        if let on = ar.vpnOn {
+            Label(on ? tr("LocalDevVPN: συνδεδεμένο") : tr("LocalDevVPN: δεν είναι ανοιχτό"),
+                  systemImage: on ? "lock.shield.fill" : "exclamationmark.triangle.fill")
+                .foregroundColor(on ? .green : .orange).font(.subheadline)
+        }
+    }
+
+    /// Guided message, details for support, and the Discord button.
+    @ViewBuilder private var errorBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let lines = ar.lastError.components(separatedBy: "\n")
+            Text(lines.first ?? "").font(.subheadline.weight(.semibold)).foregroundColor(.red)
+            ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, l in
+                Text(l).font(.footnote)
+            }
+            if !ar.lastDetail.isEmpty {
+                DisclosureGroup(tr("Λεπτομέρειες")) {
+                    Text(ar.lastDetail).font(.caption2.monospaced()).foregroundColor(Theme.muted).textSelection(.enabled)
+                    Button(tr("Αντιγραφή λεπτομερειών")) {
+                        UIPasteboard.general.string = "Muse \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") · \(ar.lastStage)\n\(ar.lastDetail)"
+                    }.font(.footnote)
+                }.font(.footnote)
+            }
+            Link(destination: AutoRefresh.supportURL) {
+                Label(tr("Υποστήριξη στο Discord"), systemImage: "bubble.left.and.bubble.right.fill")
+            }.font(.footnote.weight(.semibold))
+        }
+        .padding(.vertical, 4)
     }
 
     @ViewBuilder private var statusRow: some View {
@@ -209,6 +244,15 @@ struct CodeSheet: View {
 struct AutoRefreshPrompt: ViewModifier {
     @ObservedObject var ar = AutoRefresh.shared
     func body(content: Content) -> some View {
-        content.background(Color.clear.sheet(item: $ar.codePrompt) { p in CodeSheet(prompt: p) })
+        content
+            .background(Color.clear.sheet(item: $ar.codePrompt) { p in CodeSheet(prompt: p) })
+            .alert(tr("Το Muse λήγει σύντομα"), isPresented: $ar.expiryWarning) {
+                Button(tr("Ανανέωση τώρα")) { Task { await ar.refresh(force: true) } }
+                Button(tr("Αργότερα"), role: .cancel) {}
+            } message: {
+                Text(ar.lastError.isEmpty
+                     ? tr("Άνοιξε το LocalDevVPN και πάτα «Ανανέωση τώρα», αλλιώς το Muse θα σταματήσει να ανοίγει όταν λήξει.")
+                     : ar.lastError)
+            }
     }
 }

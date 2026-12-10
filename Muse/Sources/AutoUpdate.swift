@@ -74,7 +74,11 @@ extension AutoRefresh {
     @discardableResult
     func installUpdate(_ r: IOSRelease, interactive: Bool = true) async -> Bool {
         guard canUpdate, !running, signing != nil else {
-            lastError = tr("Λείπει το κλειδί υπογραφής. Τρέξε μία φορά ξανά το Muse Installer στο PC.")
+            fail(stage: "signing", error: "no signing key from the Muse Installer", interactive: interactive)
+            return false
+        }
+        guard await checkVPN() else {
+            fail(stage: "vpn", error: "LocalDevVPN is not connected (no tunnel to 10.7.0.1)", interactive: interactive)
             return false
         }
         running = true
@@ -90,8 +94,7 @@ extension AutoRefresh {
             try? FileManager.default.removeItem(at: ipa)
             try FileManager.default.moveItem(at: tmp, to: ipa)
         } catch {
-            lastError = tr("Η λήψη απέτυχε: \(error.localizedDescription)")
-            status = lastError
+            fail(stage: "download", error: error.localizedDescription, interactive: interactive)
             return false
         }
         defer { try? FileManager.default.removeItem(at: ipa) }
@@ -99,8 +102,7 @@ extension AutoRefresh {
            let data = try? Data(contentsOf: ipa, options: .mappedIfSafe) {
             let got = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             guard got == want else {
-                lastError = tr("Το αρχείο της ενημέρωσης δεν ταιριάζει (SHA-256).")
-                status = lastError
+                fail(stage: "download", error: "SHA-256 mismatch: expected \(want), got \(got)", interactive: interactive)
                 return false
             }
         }
@@ -133,12 +135,11 @@ extension AutoRefresh {
         // usually not reached: iOS closes Muse while it installs the new version
         if result["ok"] as? Bool == true {
             lastError = ""
+            lastDetail = ""
             status = tr("Το Muse \(r.version) εγκαταστάθηκε")
             return true
         }
-        lastStage = result["stage"] as? String ?? ""
-        lastError = Self.explain(stage: result["stage"] as? String ?? "", error: result["error"] as? String ?? tr("Άγνωστο σφάλμα"))
-        status = lastError
+        fail(stage: result["stage"] as? String ?? "", error: result["error"] as? String ?? "unknown error", interactive: interactive)
         return false
     }
 }
