@@ -62,6 +62,9 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      - name: Metal toolchain (missing on some runner images)
+        run: xcrun -f metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
       - name: Build (unsigned)
         run: |
           set -o pipefail
