@@ -543,7 +543,7 @@ func autoRefreshCodeCallback(_ ctx: UnsafeMutableRawPointer?, _ params: UnsafePo
 @available(iOS 16.0, *)
 struct RefreshMuseIntent: AppIntent {
     static var title: LocalizedStringResource = "Refresh Muse"
-    static var description = IntentDescription("Renews Muse's 7-day signature on this iPhone (the WireGuard tunnel "Muse" must be on).")
+    static var description = IntentDescription("Renews Muse's 7-day signature on this iPhone (the WireGuard tunnel “Muse” must be on).")
     static var openAppWhenRun = false
 
     @Parameter(title: "Even if not due", default: false)
