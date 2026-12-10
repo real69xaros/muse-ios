@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel  # arm64 runners had no capacity (2026-12-10); same macOS + Xcode
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
