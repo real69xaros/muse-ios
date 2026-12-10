@@ -17,6 +17,18 @@ jobs:
       - name: Check translations
         run: node scripts/check-translations.mjs
 
+      # The Discord Social SDK may not be published, so it lives in a small private repo
+      # (real69xaros/muse-ios-sdk). The deploy key can only read that one repo; forks and
+      # pull requests from others never get it.
+      - name: Fetch Discord SDK (private)
+        uses: actions/checkout@v4
+        with:
+          repository: real69xaros/muse-ios-sdk
+          ssh-key: ${{ secrets.MUSE_SDK_DEPLOY_KEY }}
+          path: .sdk
+      - name: Put the SDK in place
+        run: mkdir -p Frameworks && cp -R .sdk/discord_partner_sdk.xcframework Frameworks/
+
       # Newest installed Xcode (26+ = iOS 26 SDK: Liquid Glass tab bar, toolbars, sheets).
       - name: Select newest Xcode
         run: |

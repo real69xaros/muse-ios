@@ -5,3 +5,7 @@ Payload/
 build.log
 .DS_Store
 MuseRefresh/target/
+
+# Discord Social SDK: not redistributable, fetched in CI from the private muse-ios-sdk repo
+Frameworks/discord_partner_sdk.xcframework/
+.sdk/
