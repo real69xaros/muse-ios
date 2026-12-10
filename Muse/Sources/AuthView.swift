@@ -102,7 +102,7 @@ struct AuthView: View {
         Button {
             error = nil
             busy = true
-            oauth.start(provider: provider, store: store) { msg in
+            oauth.start(provider: provider, store: store, invite: signup ? invite : "") { msg in
                 busy = false
                 error = msg
             }
@@ -121,7 +121,7 @@ struct AuthView: View {
         Button {
             error = nil
             busy = true
-            oauth.start(provider: provider, store: store) { msg in
+            oauth.start(provider: provider, store: store, invite: signup ? invite : "") { msg in
                 busy = false
                 error = msg
             }

@@ -9,7 +9,7 @@ struct JamCapsule: View {
             Button { social.showJam = true } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "person.2.wave.2.fill").font(.subheadline.weight(.semibold))
-                    Text(tr("Jam · \(j.members.count) άτομα")).font(.subheadline.weight(.bold)).lineLimit(1)
+                    Text(tr("Jam · \(j.capacityLabel)")).font(.subheadline.weight(.bold)).lineLimit(1)
                     HStack(spacing: -8) {
                         ForEach(j.members.prefix(4)) { m in
                             Avatar(m, size: 24).overlay(Circle().stroke(Color.black.opacity(0.35), lineWidth: 1.5))
@@ -160,9 +160,12 @@ struct JamSheet: View {
                             }
                         }
                 }
+                Button {
+                    social.copyJamLink()
+                } label: { Label(tr("Αντιγραφή συνδέσμου"), systemImage: "link") }
                 Button { inviting = true } label: { Label(tr("Πρόσκληση φίλων"), systemImage: "person.badge.plus") }
             } header: {
-                Text(tr("\(j.members.count) άτομα"))
+                Text(tr("\(j.capacityLabel) άτομα"))
             }
             .listRowBackground(Theme.card)
 

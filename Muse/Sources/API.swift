@@ -94,8 +94,11 @@ final class API {
         return withToken(s + (s.contains("?") ? "&" : "?") + "size=\(size)")
     }
 
-    func oauthStartURL(provider: String, loginId: String) -> URL? {
-        URL(string: urlString("/auth/\(provider)/start?login_id=\(enc(loginId))"))
+    func oauthStartURL(provider: String, loginId: String, invite: String = "") -> URL? {
+        var path = "/auth/\(provider)/start?login_id=\(enc(loginId))"
+        let inv = invite.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !inv.isEmpty { path += "&invite=\(enc(inv))" }
+        return URL(string: urlString(path))
     }
 
     @discardableResult
@@ -178,12 +181,23 @@ final class API {
     func artistInfo(_ name: String) async -> ArtistInfo? { try? await get("/artists/\(enc(name))/info") }
 
     func putPlaylist(_ p: Playlist) async throws {
-        try await call("PUT", "/playlists/\(enc(p.id))", json: ["name": p.name, "public": p.isPublic, "trackIds": p.trackIds])
+        try await call("PUT", "/playlists/\(enc(p.id))", json: ["name": p.name, "public": p.isPublic, "trackIds": p.trackIds, "desc": p.desc])
     }
+    /// Custom playlist cover (JPEG), returns the new `imageUrl`.
+    func putPlaylistImage(_ id: String, _ jpeg: Data) async throws -> String {
+        let (_, data, _) = try await call("PUT", "/playlists/\(enc(id))/image", raw: jpeg, contentType: "image/jpeg")
+        return ((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["imageUrl"] as? String) ?? ""
+    }
+    func deletePlaylistImage(_ id: String) async throws { _ = try await call("DELETE", "/playlists/\(enc(id))/image") }
     func getPlaylist(_ id: String) async throws -> Playlist { try await get("/playlists/\(enc(id))") }
     func savePlaylist(_ id: String, _ on: Bool) async throws { try await call(on ? "PUT" : "DELETE", "/playlists/\(enc(id))/save") }
     func deletePlaylist(_ id: String) async throws { try await call("DELETE", "/playlists/\(enc(id))") }
     func searchPlaylists(_ q: String) async throws -> [Playlist] { try await get("/search/playlists?q=\(enc(q))") }
+    /// GDPR: the whole account as JSON (library, playlists, likes, listens, messages…).
+    func exportData() async throws -> Data {
+        let (_, data, _) = try await call("GET", "/me/export")
+        return data
+    }
     func charts() async throws -> [Playlist] { try await get("/charts") }
     func setLike(_ id: String, _ on: Bool) async throws { try await call(on ? "PUT" : "DELETE", "/likes/\(enc(id))") }
     func setFollow(_ artist: String, _ on: Bool) async throws { try await call(on ? "PUT" : "DELETE", "/follows/\(enc(artist))") }

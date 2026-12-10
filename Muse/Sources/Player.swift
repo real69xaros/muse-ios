@@ -168,6 +168,26 @@ final class Player: ObservableObject {
     func setCrossfade(_ seconds: Double) {
         crossfade = max(0, min(12, seconds.rounded()))
         UserDefaults.standard.set(crossfade, forKey: "crossfade")
+        store?.pushPrefs()
+    }
+
+    /// Apply account playback prefs without reshuffling the live queue or pushing back.
+    func applyAccountPrefs(shuffle: Int?, repeatMode: Int?, crossfade: Int?) {
+        if let s = shuffle, let m = Shuffle(rawValue: s), m != self.shuffle {
+            self.shuffle = m
+            UserDefaults.standard.set(m.rawValue, forKey: "shuffle")
+        }
+        if let r = repeatMode, let m = Repeat(rawValue: r), m != self.repeatMode {
+            self.repeatMode = m
+            UserDefaults.standard.set(m.rawValue, forKey: "repeat")
+        }
+        if let c = crossfade {
+            let v = max(0, min(12, Double(c)))
+            if v != self.crossfade {
+                self.crossfade = v
+                UserDefaults.standard.set(v, forKey: "crossfade")
+            }
+        }
     }
 
     /// Fade length for a song change made by hand (skip / previous / tapping another song).
@@ -376,12 +396,37 @@ final class Player: ObservableObject {
             queue = ids
             load(start ?? 0, autoplay: true)
         }
+        ensureAutoplayAhead()
         showToastIfSmart()
     }
 
     func playTrack(_ t: Track, in list: [Track], context: String) {
         let ids = list.map { $0.id }
         play(ids: ids, start: ids.firstIndex(of: t.id) ?? 0, context: context)
+    }
+
+    /// Track radio: the song, then a mix of songs from the same artist, the same genre and finally
+    /// whatever fits next from the library (like desktop / macOS). Starts from the song itself.
+    func startRadio(_ seed: Track) {
+        guard let lib = store?.library else { return }
+        var same = lib.tracks.filter { $0.id != seed.id && SmartShuffle.artistOf($0) == SmartShuffle.artistOf(seed) }.shuffled()
+        var genre = lib.tracks.filter { $0.id != seed.id && SmartShuffle.artistOf($0) != SmartShuffle.artistOf(seed) && !seed.genre.isEmpty && $0.genre == seed.genre }.shuffled()
+        var other = lib.tracks.filter { $0.id != seed.id && SmartShuffle.artistOf($0) != SmartShuffle.artistOf(seed) && $0.genre != seed.genre }.shuffled()
+        if store?.offline == true {
+            let ok = { (t: Track) in Downloads.shared.has(t.id) }
+            same = same.filter(ok); genre = genre.filter(ok); other = other.filter(ok)
+        }
+        let mix = (Array(same.prefix(8)) + Array(genre.prefix(14)) + Array(other.prefix(8))).shuffled().prefix(30)
+        let ids = [seed.id] + mix.map(\.id)
+        guard ids.count > 1 else {
+            store?.showToast(tr("Δεν υπάρχουν άλλα τραγούδια στη βιβλιοθήκη για ραδιόφωνο"))
+            play(ids: ids, start: 0, context: tr("Ραδιόφωνο: \(seed.title)"))
+            return
+        }
+        // starts from the song itself, shuffle off (the order is the point)
+        setShuffle(.off)
+        play(ids: ids, start: 0, context: tr("Ραδιόφωνο: \(seed.title)"))
+        store?.showToast(tr("Ραδιόφωνο με βάση το «\(seed.title)»"))
     }
 
     /// Smart Shuffle: similar library songs mixed into the shuffled `order`, about one every three
@@ -616,13 +661,21 @@ final class Player: ObservableObject {
             return
         }
         guard let i = index else { return }
+        let auto = fade == 0.0 // natural end / seamless advance
+        if auto { ensureAutoplayAhead() }
         if i + 1 < queue.count {
             load(i + 1, autoplay: true, fade: fade ?? skipFade)
         } else if repeatMode == .all, !original.isEmpty {
             play(ids: original, start: shuffle == .off ? 0 : nil, context: contextName)
-        } else if shuffle == .smart {
+        } else if shuffle == .smart, store?.radio == true {
+            // Radio off: the Smart Shuffle rounds stop too, so the queue really ends
             growSmartIfNeeded(force: true)
-            if i + 1 < queue.count { load(i + 1, autoplay: true) } else { pause() }
+            if i + 1 < queue.count { load(i + 1, autoplay: true) } else if extendAutoplay() {
+                load(i + 1, autoplay: true)
+            } else { pause() }
+        } else if extendAutoplay() {
+            // Spotify-style: never stop — similar songs keep playing
+            load(i + 1, autoplay: true, fade: fade ?? skipFade)
         } else {
             pause()
             seek(0)
@@ -685,6 +738,7 @@ final class Player: ObservableObject {
         }
         shuffle = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: "shuffle")
+        store?.pushPrefs()
         guard let i = index, let lib = store?.library, let cur = current else {
             store?.showToast(newMode == .off ? tr("Τυχαία σειρά: ανενεργή") : (newMode == .on ? tr("Τυχαία σειρά: ενεργή") : tr("Smart Shuffle: προστίθενται παρόμοια τραγούδια")))
             return
@@ -720,10 +774,12 @@ final class Player: ObservableObject {
         }
         repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
         UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeat")
+        store?.pushPrefs()
     }
 
     /// Smart Shuffle keeps going: near the end of the queue, more similar songs are added.
     private func growSmartIfNeeded(force: Bool = false) {
+        guard store?.radio == true else { return } // Radio off: Smart Shuffle stops adding songs
         guard let i = index, let lib = store?.library else { return }
         guard force || queue.count - i <= 3 else { return }
         let base = (original.isEmpty ? Array(queue.suffix(20)) : original).compactMap { lib.byId[$0] }
@@ -740,6 +796,43 @@ final class Player: ObservableObject {
         recommended.formUnion(recs.map { $0.id })
         seenRecs = Array((recs.map { $0.id } + seenRecs).prefix(300))
         queue += SmartShuffle.order(recs, taste, history: played(until: queue.count - 1, lib)).map { $0.id }
+    }
+
+    /// Near the end of any queue, append similar songs early (Smart Shuffle has its own growth).
+    private func ensureAutoplayAhead() {
+        guard store?.radio == true, shuffle != .smart, let i = index else { return }
+        guard queue.count - i <= 4 else { return }
+        _ = extendAutoplay()
+    }
+
+    /// Spotify-style continuous play: append ~25 similar tracks so listening never runs dry.
+    @discardableResult
+    private func extendAutoplay() -> Bool {
+        guard store?.radio == true else { return false } // Radio off: the queue ends and playback stops
+        guard let lib = store?.library else { return false }
+        var seeds = (original.isEmpty ? Array(queue.suffix(40)) : Array(original.suffix(40))).compactMap { lib.byId[$0] }
+        if seeds.isEmpty, let c = current { seeds = [c] }
+        guard !seeds.isEmpty else { return false }
+        let offline = store?.offline == true
+        var recs = SmartShuffle.recommend(base: seeds, lib: lib, taste: taste, n: 50, exclude: Set(queue))
+        if offline { recs = recs.filter { Downloads.shared.has($0.id) } }
+        if recs.count < 12 {
+            let have = Set(queue).union(recs.map(\.id))
+            let heard = Set(taste.recent)
+            let fill = lib.tracks.filter { !have.contains($0.id) && (!offline || Downloads.shared.has($0.id)) }
+            let unheard = fill.filter { !heard.contains($0.id) }.shuffled()
+            let heardOnes = fill.filter { heard.contains($0.id) }.shuffled()
+            recs += (unheard + heardOnes).prefix(25 - recs.count)
+        }
+        let picks = Array(recs.prefix(25))
+        guard !picks.isEmpty else { return false }
+        let ordered = SmartShuffle.order(picks, taste, history: played(until: max(0, queue.count - 1), lib))
+        recommended.formUnion(ordered.map(\.id))
+        seenRecs = Array((ordered.map(\.id) + seenRecs).prefix(300))
+        original += ordered.map(\.id)
+        queue += ordered.map(\.id)
+        saveState()
+        return true
     }
 
     /* ---------------- Jam sync (SocialStore drives it every 100 ms) ---------------- */

@@ -108,6 +108,20 @@ struct HomeView: View {
                     ProgressView().frame(maxWidth: .infinity).padding(40)
                 }
 
+                Shelf(title: tr("Φτιαγμένα για σένα")) {
+                    MixCard(
+                        title: "Smart Mix ✦",
+                        sub: tr("Τα αγαπημένα σου και παρόμοια τραγούδια, ανακατεμένα έξυπνα"),
+                        colors: [Color(red: 0.545, green: 0.271, blue: 0.710), Color(red: 0.769, green: 0.353, blue: 0.557), Color(red: 0.949, green: 0.451, blue: 0.361)],
+                        route: .mixSmart
+                    )
+                    MixCard(
+                        title: "Discover",
+                        sub: tr("Τραγούδια που δεν έχεις ακούσει ακόμα"),
+                        colors: [Color(red: 0.094, green: 0.392, blue: 0.671), Color(red: 0.047, green: 0.651, blue: 0.471)],
+                        route: .mixDiscover
+                    )
+                }
                 if !store.charts.isEmpty {
                     Shelf(title: tr("Φτιαγμένα από το Muse")) {
                         ForEach(store.charts) { c in PlaylistTile(p: c) }

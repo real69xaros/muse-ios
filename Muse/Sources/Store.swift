@@ -32,6 +32,8 @@ final class Store: ObservableObject {
     @Published var dataSaver = UserDefaults.standard.bool(forKey: "data_saver") {
         didSet { API.shared.dataSaver = dataSaver }
     }
+    /// Radio (continuous play): ON by default — the music never stops, similar songs keep coming.
+    @Published var radio = UserDefaults.standard.object(forKey: "radio") as? Bool ?? true
 
     /// Discord account linked for status: nil = unknown, "" = not linked, else the Discord username ("-" if none).
     @Published var discordLinked: String? = nil
@@ -78,6 +80,7 @@ final class Store: ObservableObject {
             discordTask?.cancel()
             DiscordStatus.clear()
         }
+        pushPrefs()
     }
 
     /// "Link Discord account": the browser opens, then we wait for the answer (up to 5 minutes).
@@ -152,6 +155,15 @@ final class Store: ObservableObject {
         dataSaver = on
         defaults.set(on, forKey: "data_saver")
         showToast(on ? tr("Εξοικονόμηση δεδομένων: ενεργή. Τα τραγούδια παίζουν σε 128 kbps (από το επόμενο τραγούδι)") : tr("Εξοικονόμηση δεδομένων: ανενεργή. Τα τραγούδια παίζουν στην αρχική ποιότητα"))
+        pushPrefs()
+    }
+
+    /// Radio: the user's choice, synced to the account so every device follows it (default ON).
+    func setRadio(_ on: Bool) {
+        radio = on
+        defaults.set(on, forKey: "radio")
+        showToast(on ? tr("Ραδιόφωνο: ενεργό. Όταν τελειώσει η ουρά, συνεχίζει με παρόμοια τραγούδια") : tr("Ραδιόφωνο: ανενεργό. Η μουσική σταματάει όταν τελειώσει η ουρά"))
+        pushPrefs()
     }
 
     func setOfflineForced(_ on: Bool) {
@@ -309,13 +321,32 @@ final class Store: ObservableObject {
         followed = st.followedArtists
         saved = st.savedPlaylists
         avatarUrl = st.avatarUrl
-        if defaults.string(forKey: "lang") == nil, let l = st.prefs?.lang, L10n.languages.contains(where: { $0.code == l }), l != L10n.lang {
+        // Account prefs follow every device (lang/theme/playback). Local UserDefaults is only a cache.
+        if let l = st.prefs?.lang, L10n.languages.contains(where: { $0.code == l }), l != L10n.lang {
             setLanguage(l, save: false)
         }
-        // the colour theme follows the account (changed on another device → changes here)
         if let t = st.prefs?.theme, t != theme {
             setTheme(t, push: false)
         }
+        if let on = st.prefs?.dataSaver, on != dataSaver {
+            dataSaver = on
+            defaults.set(on, forKey: "data_saver")
+        }
+        if let on = st.prefs?.radio, on != radio {
+            radio = on
+            defaults.set(on, forKey: "radio")
+        }
+        if let on = st.prefs?.discordRpc, on != discordStatusOn {
+            discordStatusOn = on
+            defaults.set(on, forKey: "discord_status")
+            if on {
+                if let l = discordLinked, !l.isEmpty { startDiscordToken() }
+            } else {
+                discordTask?.cancel()
+                DiscordStatus.clear()
+            }
+        }
+        player?.applyAccountPrefs(shuffle: st.prefs?.shuffle, repeatMode: st.prefs?.repeatMode, crossfade: st.prefs?.crossfade)
     }
 
     /// Polls /me/state every 20 s (cheap: 304 when nothing changed).
@@ -523,6 +554,68 @@ final class Store: ObservableObject {
         update(id) { $0.name = n }
     }
 
+    /// Description under the title ("" removes it). Saved with the whole playlist, like the rename.
+    func setPlaylistDescription(_ id: String, _ text: String) {
+        // same limit as the server: 500 characters
+        let d = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+        guard playlists.contains(where: { $0.id == id }) else { return }
+        update(id) { $0.desc = d }
+        showToast(d.isEmpty ? tr("Η περιγραφή αφαίρεθηκε") : tr("Η περιγραφή αποθηκεύτηκε"))
+    }
+
+    /// Custom playlist cover (raw image bytes; shrunk and re-encoded as JPEG before upload).
+    func uploadPlaylistCover(_ id: String, _ data: Data) {
+        guard !offline, !offlineForced else {
+            showToast(tr("Δεν γίνεται σε offline mode. Θα είναι διαθέσιμο μόλις συνδεθείς ξανά."))
+            return
+        }
+        guard let jpeg = Self.shrinkImage(data, max: 640) else {
+            showToast(tr("Δεν ήταν δυνατό το άνοιγμα της φωτογραφίας"))
+            return
+        }
+        let old = playlists.first(where: { $0.id == id })?.imageUrl
+        Task {
+            do {
+                let url = try await api.putPlaylistImage(id, jpeg)
+                if let i = playlists.firstIndex(where: { $0.id == id }) { playlists[i].imageUrl = url }
+                showToast(tr("Η φωτογραφία του playlist άλλαξε"))
+            } catch {
+                if let i = playlists.firstIndex(where: { $0.id == id }) { playlists[i].imageUrl = old }
+                if error.isUnauthorized { signOutLocal() } else { showToast(error.localizedDescription) }
+            }
+        }
+    }
+
+    func removePlaylistCover(_ id: String) {
+        guard !offline, !offlineForced else {
+            showToast(tr("Δεν γίνεται σε offline mode. Θα είναι διαθέσιμο μόλις συνδεθείς ξανά."))
+            return
+        }
+        let old = playlists.first(where: { $0.id == id })?.imageUrl
+        if let i = playlists.firstIndex(where: { $0.id == id }) { playlists[i].imageUrl = nil }
+        Task {
+            do { try await api.deletePlaylistImage(id) } catch {
+                if let i = playlists.firstIndex(where: { $0.id == id }) { playlists[i].imageUrl = old }
+                if error.isUnauthorized { signOutLocal() } else { showToast(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// Downscales to `max` px on the longest side and re-encodes as JPEG (playlist covers, avatars).
+    static func shrinkImage(_ data: Data, max: CGFloat) -> Data? {
+        guard let img = UIImage(data: data) else { return nil }
+        let w = img.size.width, h = img.size.height
+        guard w > 0, h > 0 else { return nil }
+        let scale = min(1, max / max(w, h))
+        let size = CGSize(width: (w * scale).rounded(), height: (h * scale).rounded())
+        let fmt = UIGraphicsImageRendererFormat.default()
+        fmt.scale = 1
+        let out = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            img.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return out.jpegData(compressionQuality: 0.86)
+    }
+
     func setPublic(_ id: String, _ on: Bool) {
         update(id) { $0.isPublic = on }
     }
@@ -627,15 +720,30 @@ final class Store: ObservableObject {
     }
 
     private var prefsTask: Task<Void, Never>?
-    /// Language + theme to the account (debounced), so the other devices follow.
+    /// Account prefs (debounced) — language, theme, playback. Server merges; other devices follow via /me/state.
     func pushPrefs() {
         lastLocal = Date()
         prefsTask?.cancel()
         let t = theme
+        let shuffle = player?.shuffle.rawValue ?? defaults.integer(forKey: "shuffle")
+        let repeatMode = player?.repeatMode.rawValue ?? defaults.integer(forKey: "repeat")
+        let crossfade = Int(player?.crossfade ?? defaults.double(forKey: "crossfade"))
+        let saver = dataSaver
+        let radioOn = radio
+        let discord = discordStatusOn
         prefsTask = Task {
             try? await Task.sleep(nanoseconds: 800_000_000)
             if Task.isCancelled { return }
-            let body: [String: Any] = ["lang": L10n.lang, "theme": ["preset": t.preset, "a1": t.a1, "a2": t.a2, "tint": t.tint]]
+            let body: [String: Any] = [
+                "lang": L10n.lang,
+                "theme": ["preset": t.preset, "a1": t.a1, "a2": t.a2, "tint": t.tint],
+                "shuffle": shuffle,
+                "repeat": repeatMode,
+                "crossfade": crossfade,
+                "dataSaver": saver,
+                "radio": radioOn,
+                "discordRpc": discord,
+            ]
             _ = try? await api.call("PUT", "/me/prefs", json: body)
         }
     }
@@ -650,16 +758,13 @@ final class Store: ObservableObject {
     }
 
     func setLanguage(_ code: String, save: Bool = true) {
-        if save {
-            defaults.set(code, forKey: "lang")
-            L10n.lang = code
-            pushPrefs()
-        }
+        defaults.set(code, forKey: "lang")
         L10n.lang = code
         lang = code
         // the library's "Unknown artist" names are translated when it is built
         let tracks = library.tracks
         if !tracks.isEmpty { library = Library(tracks) }
+        if save { pushPrefs() }
     }
 
     func rename(_ name: String) {
@@ -686,9 +791,12 @@ final class OAuthFlow: NSObject, ASWebAuthenticationPresentationContextProviding
     private var polling: Task<Void, Never>?
 
     @MainActor
-    func start(provider: String, store: Store, done: @escaping @MainActor (String?) -> Void) {
+    func start(provider: String, store: Store, invite: String = "", done: @escaping @MainActor (String?) -> Void) {
         let loginId = UUID().uuidString.lowercased()
-        guard let url = API.shared.oauthStartURL(provider: provider, loginId: loginId) else { return }
+        guard let url = API.shared.oauthStartURL(provider: provider, loginId: loginId, invite: invite) else {
+            done(tr("Δεν ήταν δυνατή η σύνδεση με τον server"))
+            return
+        }
         let s = ASWebAuthenticationSession(url: url, callbackURLScheme: "muse") { [weak self] _, _ in
             // closed by the user (or by us once the poll succeeded)
             self?.session = nil

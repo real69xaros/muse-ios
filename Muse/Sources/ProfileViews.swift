@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 /* ---------------- profile ---------------- */
 
@@ -542,6 +543,107 @@ struct PlaylistOrderSheet: View {
                 }
             }
             .onAppear { ids = playlist.trackIds }
+        }
+    }
+}
+
+/* ---------------- playlist details: name, description, custom cover ---------------- */
+
+/// Same sheet as on the PC and macOS: rename, description (max 500) and a custom cover from the
+/// photo library. Apple's `PhotosPicker` needs no Info.plist usage string.
+struct PlaylistEditSheet: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    let playlist: Playlist
+    @State private var name: String
+    @State private var desc: String
+    @State private var photo: PhotosPickerItem?
+
+    init(p: Playlist) {
+        self.playlist = p
+        _name = State(initialValue: p.name)
+        _desc = State(initialValue: p.desc)
+    }
+
+    /// Always the latest copy (the cover upload updates it while the sheet is open).
+    private var current: Playlist? { store.playlists.first(where: { $0.id == playlist.id }) ?? store.playlist(playlist.id) }
+    private var isOwn: Bool { store.isOwn(playlist.id) }
+    private var left: Int { max(0, 500 - desc.count) }
+    private var changed: Bool {
+        name.trimmingCharacters(in: .whitespaces) != (current?.name ?? "") || desc.trimmingCharacters(in: .whitespacesAndNewlines) != (current?.desc ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(alignment: .top, spacing: 16) {
+                        ZStack(alignment: .bottomTrailing) {
+                            if let p = current { PlaylistArt(p: p, size: 104) }
+                            if isOwn {
+                                PhotosPicker(selection: $photo, matching: .images, photoLibrary: .shared()) {
+                                    Image(systemName: "camera.fill")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .padding(7)
+                                        .background(Circle().fill(Color.black.opacity(0.55)))
+                                }
+                                .buttonStyle(.plain)
+                                .padding(6)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(isOwn ? tr("Πάτα την κάμερα για φωτογραφία από τη βιβλιοθήκη σου.") : tr("Μόνο ο ιδιοκτήτης μπορεί να αλλάξει τη φωτογραφία."))
+                                .font(.caption).foregroundColor(Theme.muted)
+                            if isOwn && current?.imageUrl != nil {
+                                Button(tr("Αφαίρεση φωτογραφίας"), role: .destructive) { store.removePlaylistCover(playlist.id) }
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section(tr("Όνομα")) {
+                    TextField(tr("Όνομα playlist"), text: $name)
+                        .disabled(!isOwn)
+                        .onChange(of: name) { v in if v.count > 100 { name = String(v.prefix(100)) } }
+                }
+                Section {
+                    ZStack(alignment: .topLeading) {
+                        if desc.isEmpty {
+                            Text(tr("Γράψε λίγα λόγια για αυτό το playlist…"))
+                                .foregroundColor(Theme.muted.opacity(0.7)).padding(.top, 8).padding(.leading, 5)
+                        }
+                        TextEditor(text: $desc)
+                            .frame(minHeight: 96)
+                            .opacity(desc.isEmpty ? 0.25 : 1)
+                            .scrollContentBackground(.hidden)
+                            .disabled(!isOwn)
+                            .onChange(of: desc) { v in if v.count > 500 { desc = String(v.prefix(500)) } }
+                    }
+                } header: {
+                    Text(tr("Περιγραφή playlist"))
+                } footer: {
+                    Text(tr("{} χαρακτήρες ακόμα").replacingOccurrences(of: "{}", with: String(left)))
+                }
+            }
+            .navigationTitle(tr("Λεπτομέρειες playlist"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(tr("Άκυρο")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(tr("Αποθήκευση")) {
+                        if !name.trimmingCharacters(in: .whitespaces).isEmpty { store.renamePlaylist(playlist.id, name) }
+                        store.setPlaylistDescription(playlist.id, desc)
+                        dismiss()
+                    }
+                    .disabled(!isOwn || !changed)
+                }
+            }
+        }
+        .task(id: photo) {
+            guard let photo, let data = try? await photo.loadTransferable(type: Data.self) else { return }
+            store.uploadPlaylistCover(playlist.id, data)
         }
     }
 }

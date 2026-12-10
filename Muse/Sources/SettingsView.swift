@@ -14,6 +14,8 @@ struct SettingsView: View {
     @State private var checking = false
     @State private var cacheCleared = false
     @State private var showEQ = false
+    @State private var exportURL: ExportFile?
+    @State private var exporting = false
     @ObservedObject private var eq = Equalizer.shared
 
     /// The sideloading store on this phone: SideStore if installed, else AltStore (same source format).
@@ -158,6 +160,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.vertical, 6)
+                customAccents
                 Toggle(tr("Χρώμα και στο φόντο"), isOn: Binding(get: { store.theme.tint }, set: { v in
                     var t = store.theme
                     t.tint = v
@@ -167,7 +170,7 @@ struct SettingsView: View {
                     ForEach(L10n.languages, id: \.code) { l in Text(l.name).tag(l.code) }
                 }
             }
-
+    
             // ---------- sound ----------
             Section(tr("Ήχος")) {
                 Button { showEQ = true } label: {
@@ -190,6 +193,14 @@ struct SettingsView: View {
                 }
             } footer: {
                 Text(tr("Τα τραγούδια μπλέκονται ομαλά σαν DJ: το ένα σβήνει σιγά σιγά ενώ ξεκινάει το επόμενο. Όταν αλλάζεις τραγούδι μόνος σου, γίνεται μια γρήγορη μετάβαση."))
+            }
+            Section {
+                Toggle(isOn: Binding(get: { store.radio }, set: { store.setRadio($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label(tr("Ραδιόφωνο"), systemImage: "dot.radiowaves.left.and.right")
+                        Text(tr("Ανοιχτό από προεπιλογή: η μουσική δεν σταματάει ποτέ. Όταν τελειώνει η ουρά μπαίνουν παρόμοια τραγούδια με smart επιλογή. Κλείσ' το για να σταματάει στο τέλος. Η επιλογή συγχρονίζεται σε όλες τις συσκευές σου.")).font(.footnote).foregroundColor(Theme.muted)
+                    }
+                }
             }
 
             // ---------- downloads ----------
@@ -230,8 +241,30 @@ struct SettingsView: View {
                 Button(tr("Επαναφόρτωση βιβλιοθήκης")) { Task { await store.loadLibrary() } }
                 Button(cacheCleared ? tr("Έγινε") : tr("Καθαρισμός προσωρινής μνήμης εικόνων")) {
                     API.shared.session.configuration.urlCache?.removeAllCachedResponses()
+                    ImageLoader.shared.clear()
                     cacheCleared = true
                 }
+                Button {
+                    guard !exporting else { return }
+                    exporting = true
+                    Task {
+                        defer { exporting = false }
+                        do {
+                            let data = try await API.shared.exportData()
+                            let url = FileManager.default.temporaryDirectory.appendingPathComponent("muse-data.json")
+                            try data.write(to: url, options: .atomic)
+                            exportURL = ExportFile(url: url)
+                        } catch {
+                            store.showToast(error.localizedDescription)
+                        }
+                    }
+                } label: {
+                    HStack {
+                        Label(tr("Τα δεδομένα σου (GDPR JSON)"), systemImage: "square.and.arrow.down")
+                        if exporting { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(exporting)
             }
 
             // ---------- legal & support (pages on usemuse.space) ----------
@@ -285,6 +318,60 @@ struct SettingsView: View {
         .confirmationDialog(tr("Θα διαγραφούν όλα τα κατεβασμένα τραγούδια από το κινητό. Μπορείς να τα κατεβάσεις ξανά όποτε θέλεις."), isPresented: $confirmClear, titleVisibility: .visible) {
             Button(tr("Διαγραφή"), role: .destructive) { dl.removeAll() }
         }
+        .sheet(item: $exportURL) { f in ActivityShareSheet(items: [f.url]) }
         .playerInset()
     }
+
+    /// "Δικό σου": two hue sliders (degrees, mapped to the fixed saturation/lightness of the PC),
+    /// a preview of the gradient, and the tint switch — the same block as on desktop and Android.
+    @ViewBuilder
+    private var customAccents: some View {
+        let th = store.theme
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text(tr("Δικό σου")).font(.subheadline.weight(.semibold)).foregroundColor(.white)
+                Spacer()
+                RoundedRectangle(cornerRadius: 13).fill(LinearGradient(colors: [Color(hex: th.a1), Color(hex: th.a2)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: 96, height: 26)
+                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.15)))
+                if th.preset == "custom" { Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.accent2) }
+            }
+            hueRow(tr("Χρώμα 1"), hue: Theme.hue(of: th.a1), color: Color(hex: th.a1)) { h in
+                var t = th; t.a1 = Theme.hex(hue: h); t.preset = "custom"; store.setTheme(t)
+            }
+            hueRow(tr("Χρώμα 2"), hue: Theme.hue(of: th.a2), color: Color(hex: th.a2)) { h in
+                var t = th; t.a2 = Theme.hex(hue: h); t.preset = "custom"; store.setTheme(t)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func hueRow(_ label: String, hue: Double, color: Color, onChange: @escaping (Double) -> Void) -> some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text(label).font(.caption).foregroundColor(Theme.muted).frame(width: 74, alignment: .leading)
+                Text("\(Int(hue))°").font(.caption2).foregroundColor(Theme.muted).monospacedDigit()
+            }
+            Slider(
+                value: Binding(get: { hue }, set: { onChange($0) }),
+                in: 0...360, step: 1
+            )
+            .tint(color)
+        }
+    }
+}
+
+/// `URL` isn't `Identifiable`; this lets `.sheet(item:)` present the system share sheet.
+struct ExportFile: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+/// `UIActivityViewController` in SwiftUI (save to Files, AirDrop, Mail…) — used for the GDPR export.
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }

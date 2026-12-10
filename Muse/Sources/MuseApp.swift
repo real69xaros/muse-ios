@@ -91,6 +91,13 @@ struct MuseApp: App {
             show(.playlist(id))
             return
         }
+        if case .jam(let id, let token) = link {
+            Task {
+                guard store.phase == .signedIn else { pendingLink = link; return }
+                _ = await social.joinJam(id, inviteToken: token)
+            }
+            return
+        }
         if !handle(link) { pendingLink = link }
     }
 
@@ -109,6 +116,10 @@ struct MuseApp: App {
     /// true = done (opened, or "not found" shown); false = keep it pending.
     private func handle(_ link: MuseLink) -> Bool {
         guard store.phase == .signedIn else { return false }
+        if case .jam(let id, let token) = link {
+            Task { _ = await social.joinJam(id, inviteToken: token) }
+            return true
+        }
         let lib = store.library
         let final = libraryFinal
         switch link {
@@ -134,6 +145,8 @@ struct MuseApp: App {
             show(.artist(key))
         case .playlist(let id):
             show(.playlist(id))
+        case .jam:
+            break
         }
         return true
     }
@@ -152,6 +165,7 @@ enum MuseLink: Equatable {
     case album(String)
     case artist(String)
     case playlist(String)
+    case jam(id: String, token: String)
 
     static let web = "https://usemuse.space"
 
@@ -172,12 +186,12 @@ enum MuseLink: Equatable {
         case .album(let id): s = "\(Self.web)/a/\(Self.encode(id))"
         case .artist(let name): s = "\(Self.web)/ar/\(Self.encode(name))"
         case .playlist(let id): s = "\(Self.web)/p/\(Self.encode(id))"
+        case .jam(let id, let token): s = "\(Self.web)/j/\(Self.encode(id))?t=\(Self.encode(token))"
         }
         return URL(string: s) ?? URL(string: Self.web)!
     }
 
-    /// Parses muse://track/<id>, muse://album/<id>, muse://artist/<name>, muse://playlist/<id>
-    /// and https://usemuse.space/t|a|ar|p/<…>.
+    /// Parses muse://track|album|artist|playlist|jam/<…> and https://usemuse.space/t|a|ar|p|j/<…>.
     init?(_ url: URL) {
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let scheme = c.scheme?.lowercased() else { return nil }
@@ -208,6 +222,13 @@ enum MuseLink: Equatable {
         case "playlist", "p":
             guard Self.validId(value) else { return nil }
             self = .playlist(value)
+        case "jam", "j":
+            guard Self.validId(value) else { return nil }
+            let token = (c.queryItems?.first(where: { $0.name == "t" })?.value ?? "")
+                .trimmingCharacters(in: .whitespaces)
+            guard !token.isEmpty, token.count <= 128,
+                  token.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
+            self = .jam(id: value, token: token)
         default:
             return nil
         }

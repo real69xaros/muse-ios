@@ -5,12 +5,13 @@
 // (run with --update-baseline to rewrite it); only NEW missing strings fail.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const src = path.join(root, "Muse/Sources");
 const i18n = path.join(root, "Muse/Resources/i18n");
 const baselineFile = path.join(root, "scripts/translations-baseline.json");
-const greek = /[Ͱ-Ͽἀ-῿]/;
+const greek = /[\u0370-\u03FF\u1F00-\u1FFF]/;
 
 const BS = String.fromCharCode(92); // backslash
 

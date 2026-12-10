@@ -40,6 +40,39 @@ enum Theme {
         let v = UInt64(s, radix: 16) ?? 0x965CD6
         return (Double((v >> 16) & 0xFF) / 255, Double((v >> 8) & 0xFF) / 255, Double(v & 0xFF) / 255)
     }
+
+    /// Hue of a hex colour in degrees (0..360) — for the custom accent sliders.
+    static func hue(of hex: String) -> Double {
+        let (r, g, b) = rgb(hex)
+        let mx = max(r, g, b), mn = min(r, g, b), d = mx - mn
+        guard d > 0.0001 else { return 0 }
+        var h: Double
+        if mx == r { h = ((g - b) / d).truncatingRemainder(dividingBy: 6) }
+        else if mx == g { h = (b - r) / d + 2 }
+        else { h = (r - g) / d + 4 }
+        h *= 60
+        return h < 0 ? h + 360 : h
+    }
+
+    /// Hex for a hue (degrees) with fixed saturation / lightness — same mapping as the PC + Android.
+    static func hex(hue: Double, s: Double = 0.68, l: Double = 0.6) -> String {
+        let h = (hue.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) / 360
+        let q = l < 0.5 ? l * (1 + s) : l + s - l * s
+        let p = 2 * l - q
+        func ch(_ t: Double) -> Double {
+            var t = t
+            if t < 0 { t += 1 }
+            if t > 1 { t -= 1 }
+            if t < 1.0 / 6 { return p + (q - p) * 6 * t }
+            if t < 0.5 { return q }
+            if t < 2.0 / 3 { return p + (q - p) * (2.0 / 3 - t) * 6 }
+            return p
+        }
+        let r = Int((ch(h + 1.0 / 3) * 255).rounded())
+        let g = Int((ch(h) * 255).rounded())
+        let b = Int((ch(h - 1.0 / 3) * 255).rounded())
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
 }
 
 extension Color {
@@ -75,6 +108,14 @@ final class ImageLoader: @unchecked Sendable {
     }
 
     func cached(_ url: URL) -> UIImage? { memory.object(forKey: url as NSURL) }
+
+    /// Settings → "Clear image cache": drops every memory-cached cover and the URL cache on disk.
+    func clear() {
+        memory.removeAllObjects()
+        byPath.removeAllObjects()
+        lock.withLock { inflight.removeAll() }
+        URLCache.shared.removeAllCachedResponses()
+    }
 
     func anyCached(_ path: String?) -> UIImage? {
         guard let path, !path.isEmpty else { return nil }

@@ -235,6 +235,7 @@ struct PlaylistView: View {
     @State private var newName = ""
     @State private var confirmDelete = false
     @State private var notFound = false
+    @State private var editingDetails = false
 
     private var playlist: Playlist? { store.playlist(id) ?? social.collabPlaylist(id) ?? fetched }
 
@@ -300,6 +301,8 @@ struct PlaylistView: View {
                     Text(m).font(.subheadline).foregroundColor(Theme.muted).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
                 } else if p.muse && !p.blend {
                     Text(chartDesc(p)).font(.subheadline).foregroundColor(Theme.muted).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading)
+                } else if own || !p.desc.isEmpty {
+                    descriptionRow(p, own: own)
                 }
                 PlayRow(
                     shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
@@ -330,6 +333,7 @@ struct PlaylistView: View {
                                 if own {
                                     Section {
                                         Button { newName = p.name; renaming = true } label: { Label(tr("Μετονομασία"), systemImage: "pencil") }
+                                        Button { editingDetails = true } label: { Label(tr("Επεξεργασία περιγραφής & φωτογραφίας"), systemImage: "text.alignleft") }
                                         Button { store.setPublic(p.id, !p.isPublic) } label: {
                                             p.isPublic ? Label(tr("Κάνε το ιδιωτικό"), systemImage: "lock") : Label(tr("Κάνε το δημόσιο"), systemImage: "globe")
                                         }
@@ -376,6 +380,23 @@ struct PlaylistView: View {
         }
         .sheet(isPresented: $showCollaborators) { CollaboratorsSheet(playlist: p) }
         .sheet(isPresented: $showOrder) { PlaylistOrderSheet(playlist: p) }
+        .sheet(isPresented: $editingDetails) { PlaylistEditSheet(p: p) }
+    }
+
+    /// Description under the header: the owner taps to edit, everyone else just reads it.
+    @ViewBuilder
+    private func descriptionRow(_ p: Playlist, own: Bool) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(p.desc.isEmpty ? tr("Πρόσθεσε περιγραφή") : p.desc)
+                .font(.subheadline)
+                .foregroundColor(p.desc.isEmpty ? Theme.muted : .white.opacity(0.82))
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if own { Image(systemName: "pencil").font(.caption).foregroundColor(Theme.muted) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .contentShape(Rectangle())
+        .onTapGesture { if own { editingDetails = true } }
     }
 
     /// The row index is in the visible list (songs missing from the library are skipped there).
@@ -416,6 +437,130 @@ struct LikedView: View {
                 )
                 if tracks.isEmpty {
                     Text(tr("Τα τραγούδια που σου αρέσουν μπαίνουν εδώ. Πάτα την καρδιά σε ένα τραγούδι.")).font(.subheadline).foregroundColor(Theme.muted).padding(30)
+                }
+                TrackList(tracks: tracks, context: ctx)
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .playerInset()
+    }
+}
+
+/* ---------------- Made for you ---------------- */
+
+struct MixArt: View {
+    let title: String
+    let colors: [Color]
+    var size: CGFloat = 200
+    var body: some View {
+        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .topLeading) {
+                Text(tr("ΓΙΑ ΣΕΝΑ")).font(.system(size: size * 0.08, weight: .bold)).foregroundColor(.white.opacity(0.85)).padding(size * 0.08)
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(title).font(.system(size: size * 0.16, weight: .black)).foregroundColor(.white).padding(size * 0.08).lineLimit(2)
+            }
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: max(6, size * 0.04), style: .continuous))
+    }
+}
+
+struct MixCard: View {
+    let title: String
+    let sub: String
+    let colors: [Color]
+    let route: Route
+    var width: CGFloat = 148
+    var body: some View {
+        NavigationLink(value: route) {
+            Tile(title: title.replacingOccurrences(of: " ✦", with: ""), subtitle: sub, width: width) {
+                MixArt(title: title, colors: colors, size: width)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct MixSmartView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @State private var memo = Memo<[Track]>()
+
+    private var day: Int { Int(Date().timeIntervalSince1970 / 86400) }
+
+    var body: some View {
+        let tracks = memo.get([ObjectIdentifier(store.library), store.liked, store.plays, day]) {
+            let liked = store.likedTracks()
+            let taste = SmartShuffle.Taste(liked: Set(store.liked), recent: store.recentTracks, seenRecs: [])
+            let seeds = SmartShuffle.mixSeeds(liked: liked, recentIds: store.recentTracks, lib: store.library)
+            return SmartShuffle.smartMixPlaylist(seeds: seeds, lib: store.library, taste: taste)
+        }
+        let ids = tracks.map(\.id)
+        let ctx = "Smart Mix"
+        ScrollView {
+            VStack(spacing: 0) {
+                CollectionHeader(kind: tr("Mix · Φτιαγμένο για σένα"), title: ctx, subtitle: tr("\(tracks.count) τραγούδια"), color: Color(red: 0.545, green: 0.271, blue: 0.710)) {
+                    MixArt(title: "Smart Mix ✦", colors: [Color(red: 0.545, green: 0.271, blue: 0.710), Color(red: 0.769, green: 0.353, blue: 0.557), Color(red: 0.949, green: 0.451, blue: 0.361)], size: 200)
+                }
+                PlayRow(
+                    shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
+                    onShuffle: {
+                        player.setShuffle(.smart)
+                        if !isPlaying(player, context: ctx, ids: ids) { player.play(ids: ids, start: nil, context: ctx) }
+                    },
+                    onPlay: {
+                        if isPlaying(player, context: ctx, ids: ids) { player.pause() }
+                        else if ids.isEmpty { store.showToast(tr("Κάνε like ή άκουσε μερικά τραγούδια πρώτα")) }
+                        else { player.setShuffle(.smart); player.play(ids: ids, start: nil, context: ctx) }
+                    }
+                )
+                if tracks.isEmpty {
+                    Text(tr("Κάνε like ή άκουσε μερικά τραγούδια για να φτιαχτεί το Smart Mix σου.")).font(.subheadline).foregroundColor(Theme.muted).padding(30)
+                }
+                TrackList(tracks: tracks, context: ctx)
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Theme.bg)
+        .navigationBarTitleDisplayMode(.inline)
+        .playerInset()
+    }
+}
+
+struct MixDiscoverView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @State private var memo = Memo<[Track]>()
+
+    private var day: Int { Int(Date().timeIntervalSince1970 / 86400) }
+
+    var body: some View {
+        let tracks = memo.get([ObjectIdentifier(store.library), store.liked, store.plays, day]) {
+            let liked = store.likedTracks()
+            let taste = SmartShuffle.Taste(liked: Set(store.liked), recent: store.recentTracks, seenRecs: [])
+            let seeds = SmartShuffle.mixSeeds(liked: liked, recentIds: store.recentTracks, lib: store.library)
+            return SmartShuffle.discoverPlaylist(seeds: seeds, lib: store.library, taste: taste, plays: store.plays, day: day)
+        }
+        let ids = tracks.map(\.id)
+        let ctx = "Discover"
+        ScrollView {
+            VStack(spacing: 0) {
+                CollectionHeader(kind: tr("Mix · Φτιαγμένο για σένα"), title: ctx, subtitle: tr("\(tracks.count) τραγούδια"), color: Color(red: 0.094, green: 0.392, blue: 0.671)) {
+                    MixArt(title: "Discover", colors: [Color(red: 0.094, green: 0.392, blue: 0.671), Color(red: 0.047, green: 0.651, blue: 0.471)], size: 200)
+                }
+                PlayRow(
+                    shuffleOn: player.shuffle != .off, playing: isPlaying(player, context: ctx, ids: ids),
+                    onShuffle: { shufflePlay(player, ids: ids, context: ctx) },
+                    onPlay: {
+                        if isPlaying(player, context: ctx, ids: ids) { player.pause() }
+                        else if ids.isEmpty { store.showToast(tr("Δεν υπάρχουν τραγούδια ακόμα")) }
+                        else { player.play(ids: ids, start: 0, context: ctx) }
+                    }
+                )
+                if tracks.isEmpty {
+                    Text(tr("Δεν βρέθηκαν νέες προτάσεις. Άκουσε λίγο ακόμα και δοκίμασε ξανά.")).font(.subheadline).foregroundColor(Theme.muted).padding(30)
                 }
                 TrackList(tracks: tracks, context: ctx)
             }

@@ -5,6 +5,8 @@ enum Route: Hashable {
     case artist(String)
     case playlist(String)
     case liked
+    case mixSmart
+    case mixDiscover
     case genre(String, String)
     case settings
     case downloads
@@ -59,6 +61,8 @@ struct RouteView: View {
         case .artist(let k): ArtistView(key: k)
         case .playlist(let id): PlaylistView(id: id)
         case .liked: LikedView()
+        case .mixSmart: MixSmartView()
+        case .mixDiscover: MixDiscoverView()
         case .genre(let k, let name): GenreView(key: k, name: name)
         case .settings: SettingsView()
         case .downloads: DownloadsView()
@@ -215,6 +219,7 @@ struct TrackActions: View {
         Section {
             Button { player.playNext([track.id]) } label: { Label(tr("Αναπαραγωγή μετά"), systemImage: "text.insert") }
             Button { player.addToQueue([track.id]) } label: { Label(tr("Προσθήκη στην ουρά"), systemImage: "text.badge.plus") }
+            Button { player.showNowPlaying = false; player.startRadio(track) } label: { Label(tr("Ραδιόφωνο τραγουδιού"), systemImage: "dot.radiowaves.left.and.right") }
         }
         Section {
             Menu {

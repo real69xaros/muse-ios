@@ -137,9 +137,11 @@ struct Playlist: Codable, Hashable, Identifiable {
     /// Has collaborators (social layer); `myRole` = "owner" | "admin" | "editor" | nil.
     var collaborative = false
     var myRole: String?
+    /// Optional description shown under the playlist title (max 500 chars, backend `desc`).
+    var desc: String = ""
 
     enum CodingKeys: String, CodingKey {
-        case id, name, trackIds, ownerId, ownerName, muse, blend, matchPercent, periodDays, users, message, key, colors, saved, imageUrl, ownerAvatar, collaborative, myRole
+        case id, name, trackIds, ownerId, ownerName, muse, blend, matchPercent, periodDays, users, message, key, colors, saved, imageUrl, ownerAvatar, collaborative, myRole, desc
         case isPublic = "public"
     }
 
@@ -179,6 +181,7 @@ struct Playlist: Codable, Hashable, Identifiable {
         ownerAvatar = c.opt(.ownerAvatar)
         collaborative = c.v(.collaborative, false)
         myRole = c.opt(.myRole)
+        desc = c.v(.desc, "")
     }
 }
 
@@ -208,6 +211,18 @@ struct ThemePref: Codable, Hashable {
 struct Prefs: Codable, Hashable {
     var lang: String?
     var theme: ThemePref?
+    /// 0 off, 1 shuffle, 2 Smart Shuffle
+    var shuffle: Int?
+    /// 0 off, 1 all, 2 one — JSON key `repeat`
+    var repeatMode: Int?
+    var crossfade: Int?
+    var dataSaver: Bool?
+    var discordRpc: Bool?
+    var radio: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case lang, theme, shuffle, repeatMode = "repeat", crossfade, dataSaver, discordRpc, radio
+    }
 }
 
 struct UserState: Codable {
