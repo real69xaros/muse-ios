@@ -983,5 +983,7 @@
  "Στο WireGuard κλείσε και ξανάνοιξε το tunnel «Muse».": "Te WireGuard fike dhe ndize përsëri tunelin “Muse”.",
  "Το Muse δεν βρίσκει το iPhone μέσω του WireGuard.": "Muse nuk e arrin iPhone përmes WireGuard.",
  "Το WireGuard δεν είναι ανοιχτό.": "WireGuard nuk është i ndezur.",
- "Χρειάζεται το tunnel «Muse» ανοιχτό στη δωρεάν εφαρμογή WireGuard. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ.": "Duhet tuneli “Muse” i ndezur në aplikacionin falas WireGuard. Pairing file e shton vetë Muse Installer në PC, përndryshe importoje këtu."
+ "Χρειάζεται το tunnel «Muse» ανοιχτό στη δωρεάν εφαρμογή WireGuard. Το pairing file το βάζει μόνο του το Muse Installer στο PC, αλλιώς εισάγεται από εδώ.": "Duhet tuneli “Muse” i ndezur në aplikacionin falas WireGuard. Pairing file e shton vetë Muse Installer në PC, përndryshe importoje këtu.",
+ "Καθυστέρηση ήχου στο Jam": "Vonesa e audios në Jam",
+ "Ανέβασέ το αν αυτή η συσκευή ακούγεται πίσω (Bluetooth)": "Rrite nëse kjo pajisje dëgjohet me vonesë (Bluetooth)"
 }
