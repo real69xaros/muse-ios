@@ -26,7 +26,7 @@ use idevice::remote_pairing::{
     RemotePairingClient, RpPairingFile, RpPairingSocket, connect_tls_psk_tunnel_native,
 };
 use idevice::rsd::RsdHandshake;
-use isideload::anisette::remote_v3::{DEFAULT_ANISETTE_V3_URL, RemoteV3AnisetteProvider};
+use isideload::anisette::remote_v3::{ANISETTE_STATE_KEY, DEFAULT_ANISETTE_V3_URL, RemoteV3AnisetteProvider};
 use isideload::auth::apple_account::{
     AppleAccount, TwoFactorCallbackParams, TwoFactorCallbackResponse,
 };
@@ -197,21 +197,21 @@ fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String>
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
         .collect();
-    // "anisette3": fresh state (older ones were made with serial "Muse" / without the PC identity)
-    let dir = PathBuf::from(&cfg.data_dir).join("anisette3").join(host);
+    // "anisette4": fresh state; earlier builds never got the PC identity (wrong key name)
+    let dir = PathBuf::from(&cfg.data_dir).join("anisette4").join(host);
     let _ = std::fs::create_dir_all(&dir);
     // Start from the PC's anisette identity (the machine Apple knows from iloader), once.
     // After that the state lives here on the phone and the PC is never needed again.
     let storage = FsStorage::new(dir.clone());
     if let Some(state) = cfg.signing.as_ref().and_then(|s| s.anisette_state.as_deref()) {
-        if matches!(storage.retrieve_data("anisette_state"), Ok(None)) {
+        // isideload keeps it under ANISETTE_STATE_KEY ("ani_state")
+        if matches!(storage.retrieve_data(ANISETTE_STATE_KEY), Ok(None)) {
             if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(state.trim()) {
-                let _ = storage.store_data("anisette_state", &bytes);
+                let _ = storage.store_data(ANISETTE_STATE_KEY, &bytes);
             }
         }
     }
-    // serial "0" exactly like iloader (it goes out as X-Apple-I-SRL-NO; Apple rejected
-    // "Muse" at the init step with -20970)
+    // serial "0" exactly like iloader
     RemoteV3AnisetteProvider::new(url, Box::new(storage), "0".to_string())
         .map_err(|e| e.to_string())
 }
@@ -219,11 +219,40 @@ fn anisette(cfg: &Config, url: &str) -> Result<RemoteV3AnisetteProvider, String>
 /// Wrong password, cancelled 2FA and the like: another anisette server won't help.
 fn is_account_error(e: &str) -> bool {
     let l = e.to_lowercase();
-    ["abort", "-20101", "password", "incorrect", "locked", "-22406"].iter().any(|k| l.contains(k))
+    ["abort", "-20101", "locked", "-22406"].iter().any(|k| l.contains(k))
+}
+
+/// "x•••p@gmail.com": enough to see which Apple ID was used, without showing it all.
+fn mask_email(e: &str) -> String {
+    match e.split_once('@') {
+        Some((u, d)) if !u.is_empty() => {
+            let first = u.chars().next().unwrap();
+            let last = u.chars().last().unwrap();
+            format!("{first}•••{last}@{d} ({} chars)", e.chars().count())
+        }
+        _ => format!("(not an email, {} chars)", e.chars().count()),
+    }
+}
+
+/// Last line of an error chain ("Auth error -20970: ...").
+fn short(e: &str) -> String {
+    e.lines()
+        .map(|l| l.trim().trim_start_matches(|c: char| !c.is_alphanumeric() && c != '-'))
+        .filter(|l| l.contains("error") || l.contains("Error") || l.contains("failed"))
+        .last()
+        .unwrap_or(e)
+        .to_string()
 }
 
 async fn login(cfg: &Config, cb: Cb) -> Result<AppleAccount, String> {
     let mut errors = Vec::new();
+    let email = cfg.email.trim().to_lowercase();
+    let pc_identity = cfg.signing.as_ref().is_some_and(|s| s.anisette_state.is_some());
+    errors.push(format!(
+        "Apple ID {} · PC anisette identity: {}",
+        mask_email(&email),
+        if pc_identity { "yes" } else { "no" }
+    ));
     for url in anisette_urls(cfg) {
         let ask = move |p: TwoFactorCallbackParams| {
             let cb = cb;
@@ -243,7 +272,7 @@ async fn login(cfg: &Config, cb: Cb) -> Result<AppleAccount, String> {
             }
         };
         // same as iloader: Apple ID in lowercase (SRP uses it as typed, -20970 otherwise)
-        match AppleAccount::builder(&cfg.email.trim().to_lowercase())
+        match AppleAccount::builder(&email)
             .anisette_provider(provider)
             .login(&cfg.password, ask)
             .await
@@ -252,9 +281,10 @@ async fn login(cfg: &Config, cb: Cb) -> Result<AppleAccount, String> {
             Err(e) => {
                 let e = e.to_string();
                 if is_account_error(&e) {
-                    return Err(e);
+                    errors.push(e);
+                    return Err(errors.join("\n"));
                 }
-                errors.push(format!("{url}: {e}"));
+                errors.push(format!("{url}: {}", short(&e)));
             }
         }
     }
