@@ -64,9 +64,9 @@ struct AuthView: View {
                     }
                 }
 
+                oauthAssetButton("Prentzas ID", provider: "prentzas", asset: "PrentzasID")
                 oauthButton("Google", provider: "google", systemImage: "g.circle.fill")
                 oauthButton("Discord", provider: "discord", systemImage: "gamecontroller.fill")
-                oauthAssetButton("Prentzas ID", provider: "prentzas", asset: "PrentzasID")
 
                 if !signup {
                     Button(tr("Ξέχασες τον κωδικό;")) { forgot() }
