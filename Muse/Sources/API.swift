@@ -211,6 +211,22 @@ final class API {
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
     func discordUnlink() async throws { try await call("DELETE", "/me/discord") }
+    /* ---- Prentzas ID linked as an extra sign-in method ---- */
+    func prentzasStatus() async throws -> [String: Any] {
+        let (_, data, _) = try await call("GET", "/me/prentzas")
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+    func prentzasLink(_ loginId: String) async throws -> URL? {
+        let (_, data, _) = try await call("POST", "/me/prentzas/link", json: ["login_id": loginId])
+        return ((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["url"] as? String).flatMap(URL.init(string:))
+    }
+    /// nil while the user is still in the browser
+    func prentzasLinkPoll(_ loginId: String) async throws -> [String: Any]? {
+        let (code, data, _) = try await call("GET", "/auth/oauth/poll?login_id=\(enc(loginId))")
+        if code == 202 || data.isEmpty { return nil }
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+    func prentzasUnlink() async throws { try await call("DELETE", "/me/prentzas") }
     /// Live "what's playing" for the admin panel; nil = paused / stopped.
     /// `next`: the song that plays next, so the server has it ready (Next starts at once).
     func nowPlaying(_ trackId: String?, next: String? = nil) async throws {

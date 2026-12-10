@@ -36,6 +36,9 @@ final class Store: ObservableObject {
     /// Discord account linked for status: nil = unknown, "" = not linked, else the Discord username ("-" if none).
     @Published var discordLinked: String? = nil
     @Published var discordLinking = false
+    /// Prentzas ID linked: nil = unknown, false = not linked, true = linked.
+    @Published var prentzasLinked: Bool? = nil
+    @Published var prentzasLinking = false
 
     /// The app's player (set by Player.attach), for the Discord status.
     weak var player: Player?
@@ -107,6 +110,41 @@ final class Store: ObservableObject {
         discordLinked = ""
         Task {
             if (try? await api.discordUnlink()) != nil { showToast(tr("Ο λογαριασμός Discord αποσυνδέθηκε")) }
+        }
+    }
+
+    func refreshPrentzasLink() async {
+        guard user != nil, !offline, let o = try? await api.prentzasStatus() else { return }
+        prentzasLinked = (o["linked"] as? Bool) == true
+    }
+
+    /// "Link Prentzas ID": the browser opens, then we wait for the answer (up to 5 minutes).
+    func linkPrentzas(open: @escaping (URL) -> Void) {
+        guard !offline else { showToast(tr("Δεν γίνεται σε offline mode. Θα είναι διαθέσιμο μόλις συνδεθείς ξανά.")); return }
+        Task {
+            let id = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            guard let url = try? await api.prentzasLink(id) else { showToast(tr("Η σύνδεση με Prentzas ID δεν ολοκληρώθηκε. Δοκίμασε ξανά.")); return }
+            prentzasLinking = true
+            defer { prentzasLinking = false }
+            open(url)
+            for _ in 0..<150 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let r = try? await api.prentzasLinkPoll(id) else { continue }
+                if (r["linked"] as? Bool) == true {
+                    prentzasLinked = true
+                    showToast(tr("Το Prentzas ID συνδέθηκε"))
+                } else {
+                    showToast(tr("Η σύνδεση με Prentzas ID δεν ολοκληρώθηκε. Δοκίμασε ξανά."))
+                }
+                return
+            }
+        }
+    }
+
+    func unlinkPrentzas() {
+        prentzasLinked = false
+        Task {
+            if (try? await api.prentzasUnlink()) != nil { showToast(tr("Το Prentzas ID αποσυνδέθηκε")) }
         }
     }
 
@@ -218,6 +256,8 @@ final class Store: ObservableObject {
         discordTask?.cancel()
         DiscordStatus.clear()
         discordLinked = nil
+        prentzasLinked = nil
+        prentzasLinking = false
         api.token = nil
         user = nil
         library = .empty

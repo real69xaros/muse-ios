@@ -77,6 +77,31 @@ struct SettingsView: View {
             }
             .task { await store.refreshDiscordLink() }
 
+            // ---------- Prentzas ID (extra sign-in method, same flow as Discord link) ----------
+            Section {
+                switch store.prentzasLinked {
+                case nil:
+                    Text(tr("Έλεγχος…")).foregroundColor(Theme.muted)
+                case .some(true):
+                    Text(tr("Συνδεδεμένο. Μπορείς να συνδέεσαι στο Muse με Prentzas ID."))
+                        .font(.subheadline)
+                    Button(tr("Αποσύνδεση"), role: .destructive) { store.unlinkPrentzas() }
+                default:
+                    if store.prentzasLinking {
+                        Text(tr("Ολοκλήρωσε τη σύνδεση στον browser που άνοιξε…")).foregroundColor(Theme.muted)
+                    } else {
+                        Button { store.linkPrentzas { openURL($0) } } label: {
+                            Label(tr("Σύνδεση Prentzas ID"), systemImage: "link")
+                        }
+                    }
+                }
+            } header: {
+                Text("Prentzas ID")
+            } footer: {
+                Text(tr("Σύνδεσε το Prentzas ID σου ως επιπλέον τρόπο σύνδεσης σε αυτόν τον λογαριασμό."))
+            }
+            .task { await store.refreshPrentzasLink() }
+
             // ---------- updates ----------
             Section(tr("Ενημερώσεις")) {
                 if let u = store.update {
