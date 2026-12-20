@@ -213,20 +213,33 @@ struct JamSheet: View {
                 .listRowBackground(Theme.card)
             }
 
-            Section {
-                Button(role: .destructive) {
+        }
+        .scrollContentBackground(.hidden)
+        // Exit stays pinned at the bottom of the sheet: at the end of the list (after the members
+        // and up to 30 queued songs) it was off screen, especially at the half-height detent.
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 6) {
+                Button {
                     Haptics.tap()
                     social.leaveJam()
                     dismiss()
                 } label: {
                     Label(tr("Έξοδος από το Jam"), systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(.body.weight(.bold))
+                        .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Capsule().fill(Color.red.opacity(0.85)))
                 }
-            } footer: {
+                .buttonStyle(.pressable)
                 Text(tr("Συνεχίζεις να ακούς μόνος σου από εκεί που είσαι."))
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
             }
-            .listRowBackground(Theme.card)
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            .background(Theme.bg)
         }
-        .scrollContentBackground(.hidden)
     }
 }

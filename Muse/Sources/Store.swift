@@ -218,8 +218,17 @@ final class Store: ObservableObject {
             return
         }
         // Start from the cached library so the app opens instantly (also offline).
-        if let cached = loadCache() {
+        let cached = loadCache()
+        if cached == nil, let u = savedUser {
+            // No library cache (or it could not be read): still signed in, never the login
+            // screen just because the server is out of reach.
+            user = u
+            Downloads.shared.signedIn(u.id)
+            phase = .signedIn
+        }
+        if let cached {
             user = cached.user
+            if savedUser == nil { savedUser = cached.user }
             Downloads.shared.signedIn(cached.user.id)
             apply(cached.state)
             library = Library(cached.tracks)
@@ -233,6 +242,7 @@ final class Store: ObservableObject {
         do {
             let me = try await api.me()
             user = me
+            savedUser = me
             Downloads.shared.signedIn(me.id)
             phase = .signedIn
             await loadLibrary()
@@ -252,6 +262,7 @@ final class Store: ObservableObject {
     func signedIn(_ auth: Auth) async {
         if let t = auth.token { api.token = t }
         user = auth.user
+        savedUser = auth.user
         Downloads.shared.signedIn(auth.user.id)
         phase = .signedIn
         await loadLibrary()
@@ -281,6 +292,7 @@ final class Store: ObservableObject {
         etag = ""
         libVersion = ""
         try? FileManager.default.removeItem(at: cacheURL)
+        savedUser = nil
         phase = .signedOut
         NotificationCenter.default.post(name: .museSignedOut, object: nil)
     }
@@ -404,12 +416,36 @@ final class Store: ObservableObject {
         var state: UserState
         var tracks: [Track]
     }
+    /// Application Support, not Caches: iOS empties Caches whenever it runs low on space, and
+    /// without this file an offline start had no account and showed the login screen.
     private var cacheURL: URL {
+        let fm = FileManager.default
+        var dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var rv = URLResourceValues()
+        rv.isExcludedFromBackup = true
+        try? dir.setResourceValues(rv)
+        return dir.appendingPathComponent("library.json")
+    }
+    private var oldCacheURL: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("library.json")
     }
     private func loadCache() -> Cache? {
+        let fm = FileManager.default
+        // earlier versions kept it in Caches: move it over once
+        if !fm.fileExists(atPath: cacheURL.path), fm.fileExists(atPath: oldCacheURL.path) {
+            try? fm.moveItem(at: oldCacheURL, to: cacheURL)
+        }
         guard let d = try? Data(contentsOf: cacheURL) else { return nil }
         return try? JSONDecoder().decode(Cache.self, from: d)
+    }
+    /// The signed-in account, kept apart from the (large) library cache so an offline start
+    /// always knows who is signed in.
+    private var savedUser: User? {
+        get { defaults.data(forKey: "user").flatMap { try? JSONDecoder().decode(User.self, from: $0) } }
+        set {
+            if let newValue, let d = try? JSONEncoder().encode(newValue) { defaults.set(d, forKey: "user") } else { defaults.removeObject(forKey: "user") }
+        }
     }
     private func saveCache(tracks: [Track], state: UserState) {
         guard let user else { return }

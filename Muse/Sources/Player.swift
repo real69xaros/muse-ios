@@ -646,11 +646,18 @@ final class Player: ObservableObject {
             return
         }
         position = s
+        seekHold = (s, Date())
         player.seek(to: CMTime(seconds: s, preferredTimescale: 600)) { [weak self] _ in
-            Task { @MainActor in self?.updateNowPlaying() }
+            Task { @MainActor in
+                self?.seekHold = nil
+                self?.updateNowPlaying()
+            }
         }
         lastTick = nil
     }
+    /// Target of a seek still in progress: the periodic ticks still report the old time until
+    /// AVPlayer gets there (a stream can take seconds), and the slider jumped back meanwhile.
+    private var seekHold: (target: Double, at: Date)?
 
     /// `fade`: nil = a song change by hand (short fade when crossfade is on).
     func next(fade: Double? = nil) {
@@ -1191,6 +1198,9 @@ final class Player: ObservableObject {
 
     private func tick(_ t: Double) {
         guard t.isFinite else { return }
+        if let h = seekHold {
+            if abs(t - h.target) < 1.5 || Date().timeIntervalSince(h.at) > 15 { seekHold = nil } else { return }
+        }
         position = t
         if isPlaying, let last = lastTick, t > last, t - last < 2 {
             listenedMs += Int64((t - last) * 1000)
