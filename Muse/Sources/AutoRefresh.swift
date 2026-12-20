@@ -20,6 +20,9 @@ import CryptoKit
 final class AutoRefresh: ObservableObject {
     static let shared = AutoRefresh()
     static let taskId = "space.usemuse.muse.refresh"
+    /// A processing task: iOS gives it minutes (an app refresh task gets ~30 s, too short for an
+    /// Apple ID sign-in + signing), usually at night.
+    static let longTaskId = "space.usemuse.muse.refresh.long"
 
     @AppStorage("ar.enabled") var enabled = false
     @AppStorage("ar.email") var email = ""
@@ -173,6 +176,13 @@ final class AutoRefresh: ObservableObject {
     @discardableResult
     func refresh(force: Bool = false, interactive: Bool = true) async -> Bool {
         guard enabled || force, ready, !running else { return false }
+        // Keep the background runs and the expiry reminders booked on every call: they used to
+        // be booked only after a successful refresh, so a Muse that was never refreshed by hand
+        // never refreshed itself either and simply expired.
+        if enabled {
+            scheduleReminder()
+            Self.scheduleBackground()
+        }
         if !force && !due { return true }
 
         // Everything goes through the WireGuard tunnel: say so plainly instead of a connection error.
@@ -185,7 +195,9 @@ final class AutoRefresh: ObservableObject {
         // Like SideStore: re-sign the whole app with a fresh profile and reinstall it (the
         // newest version on the server). Not while music plays: reinstalling closes Muse,
         // so then only the profiles are renewed, which needs no restart.
-        if canUpdate, !Self.isMusicPlaying(), let r = await latestRelease() {
+        // (only with the user there: an unattended background run must not spend its time on a
+        // reinstall that closes Muse)
+        if interactive, canUpdate, !Self.isMusicPlaying(), let r = await latestRelease() {
             if await installUpdate(r, interactive: interactive) { return true }
             // a login/account problem would fail the same way below
             if lastStage == "login" || lastStage == "appid" { return false }
@@ -487,20 +499,39 @@ final class AutoRefresh: ObservableObject {
     // MARK: - background + reminders
 
     static func registerBackground() {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: taskId, using: nil) { task in
-            scheduleBackground()
-            let work = Task { @MainActor in
-                let ok = await AutoRefresh.shared.refresh(interactive: false)
-                task.setTaskCompleted(success: ok)
+        for id in [taskId, longTaskId] {
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
+                // completed exactly once: by the run, or at once when iOS's time is up (the
+                // signing itself cannot be stopped; iOS ends apps that overrun their task)
+                let once = Once()
+                let work = Task { @MainActor in
+                    let ok = await AutoRefresh.shared.refresh(interactive: false)
+                    scheduleBackground()
+                    if once.claim() { task.setTaskCompleted(success: ok) }
+                }
+                task.expirationHandler = {
+                    work.cancel()
+                    if once.claim() { task.setTaskCompleted(success: false) }
+                    Task { @MainActor in scheduleBackground() }
+                }
             }
-            task.expirationHandler = { work.cancel() }
         }
     }
 
+    /// Books both background runs for when a refresh is due (4 days before expiry), or soon
+    /// when it already is. iOS picks the moment; whichever runs first renews.
     static func scheduleBackground() {
-        let req = BGAppRefreshTaskRequest(identifier: taskId)
-        req.earliestBeginDate = Date().addingTimeInterval(12 * 3600)
-        try? BGTaskScheduler.shared.submit(req)
+        let dueAt = AutoRefresh.shared.expiry.map { $0.addingTimeInterval(-4 * 86400) }
+        let soon = Date().addingTimeInterval(15 * 60)
+        let at = max(dueAt ?? soon, soon)
+        let quick = BGAppRefreshTaskRequest(identifier: taskId)
+        quick.earliestBeginDate = at
+        try? BGTaskScheduler.shared.submit(quick)
+        let long = BGProcessingTaskRequest(identifier: longTaskId)
+        long.earliestBeginDate = at
+        long.requiresNetworkConnectivity = true
+        long.requiresExternalPower = false
+        try? BGTaskScheduler.shared.submit(long)
     }
 
     /// Two days and one day before expiry: reminders in case nothing else refreshed Muse
@@ -526,6 +557,19 @@ final class AutoRefresh: ObservableObject {
         c.title = title
         c.body = body
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "ar.fail", content: c, trigger: nil))
+    }
+}
+
+/// True for the first caller only (thread-safe).
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if done { return false }
+        done = true
+        return true
     }
 }
 

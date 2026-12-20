@@ -36,9 +36,9 @@ targets:
         CFBundleDisplayName: Muse
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UIBackgroundModes: [audio, fetch]
+        UIBackgroundModes: [audio, fetch, processing]
         # 7-day signature refresh (AutoRefresh.swift)
-        BGTaskSchedulerPermittedIdentifiers: [space.usemuse.muse.refresh]
+        BGTaskSchedulerPermittedIdentifiers: [space.usemuse.muse.refresh, space.usemuse.muse.refresh.long]
         NSLocalNetworkUsageDescription: Muse connects to this iPhone through LocalDevVPN to renew its 7-day signature.
         NSBonjourServices: [_remotepairing._tcp]
         # lets the Muse Installer drop the pairing file into Documents
